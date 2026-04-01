@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from "react";
 
 import NewFolderModal from "../component/modal/newfoldermodal";
-
+import FileActionMenu from "../component/modal/fileActionMenu";
 import ShareModal from "../component/modal/shareModal";
 
 import {
@@ -26,54 +26,90 @@ function Home() {
   const [searchTerm, setSearchTerm] = useState("");
   const [currentFolderId, setCurrentFolderId] = useState(null);
   const [activeFile, setActiveFile] = useState(null);
-  const [activeMenu, setActiveMenu] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState(null); // NEW
+  const [activeMenu, setActiveMenu] = useState({
+    id: null,
+    section: null,
+  });
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [starredFileIds, setStarredFileIds] = useState([]);
 
   // User ID - You can get this from localStorage, props, or context
-  const currentUserId = localStorage.getItem('userId') || '1';
+  const user = JSON.parse(localStorage.getItem("user"));
+  const currentUserId = user?.user_id;
 
   const fileInputRef = useRef();
   const folderInputRef = useRef();
-
+  const folderFileInputRef = useRef();
   // ================= Load Files on Component Mount =================
   useEffect(() => {
-    fetchFiles();
-    fetchStarredFiles();
-    checkForSharedItem();
-  }, []);
+    const loadData = async () => {
+      if (!currentUserId) {
+        console.error("User not found in localStorage");
+        return;
+      }
+
+      await fetchFiles();
+      await fetchStarredFiles();
+      checkForSharedItem();
+    };
+
+    loadData();
+  }, [currentUserId]);
 
   const fetchFiles = async () => {
     try {
       setLoading(true);
-      const response = await DataService.get('file/files');
-      
-      if (response.data.success) {
-        // Filter files by current user and transform API data to component format
-        const userFiles = response.data.files
-          .filter(f => f.uploader_id.toString() === currentUserId)
-          .map(apiFile => ({
-            id: apiFile.file_id,
-            name: apiFile.name,
-            type: "file",
-            mimeType: getFileMimeType(apiFile.name),
-            parentId: apiFile.folder_id,
-            starred: false, // Will be updated from starred API
-            shared: false,
-            createdAt: new Date(apiFile.uploaded_at || Date.now()),
-            apiPath: apiFile.path,
-            file_id: apiFile.file_id,
-            permission: "edit", // Owner has full permissions
-            isOwner: true,
-          }));
-        
-        setFiles(userFiles);
+
+      // Dono APIs ko parallel call karein: User ke folders aur User ki files
+      const [foldersRes, filesRes] = await Promise.all([
+        DataService.get(`folder/list/${currentUserId}`),
+        DataService.get(`file/user/${currentUserId}`)
+      ]);
+
+      let allItems = [];
+
+      // 1. Folders ko list mein shamil karein
+      if (foldersRes.data.success) {
+        const folders = foldersRes.data.folders.map(f => ({
+          id: `folder_${f.folder_id}`, // UI unique key
+          folder_id: f.folder_id,
+          name: f.name,
+          type: "folder",
+          parentId: f.parent_id,
+          starred: false, // Default false, starred API se update hoga
+          shared: false,
+          createdAt: f.created_date,
+          isOwner: true,
+          permission: "edit"
+        }));
+        allItems = [...allItems, ...folders];
       }
+
+      // 2. Files ko list mein shamil karein
+      if (filesRes.data.success) {
+        const userFiles = filesRes.data.files.map(apiFile => ({
+          id: `file_${apiFile.file_id}`, // UI unique key
+          file_id: apiFile.file_id,
+          name: apiFile.name,
+          type: "file",
+          mimeType: getFileMimeType(apiFile.name),
+          parentId: apiFile.folder_id,
+          starred: false,
+          shared: false,
+          createdAt: apiFile.created_date,
+          apiPath: apiFile.path,
+          permission: "edit",
+          isOwner: true,
+        }));
+        allItems = [...allItems, ...userFiles];
+      }
+
+      setFiles(allItems);
     } catch (error) {
-      console.error('Error fetching files:', error);
-      alert('Failed to load files');
+      console.error('Error fetching data:', error);
     } finally {
       setLoading(false);
     }
@@ -85,7 +121,7 @@ function Home() {
       if (response.data.success) {
         const starredIds = response.data.files.map(f => f.file_id);
         setStarredFileIds(starredIds);
-        
+
         // Update files state to reflect starred status
         setFiles(prev => prev.map(file => ({
           ...file,
@@ -102,7 +138,7 @@ function Home() {
     if (sharedItem) {
       try {
         const item = JSON.parse(sharedItem);
-        
+
         // Add shared item to files list if not already present
         const existingFile = files.find(f => f.file_id === item.file_id);
         if (!existingFile) {
@@ -121,10 +157,10 @@ function Home() {
             sharedBy: item.sharedBy,
             shareId: item.shareId,
           };
-          
+
           setFiles(prev => [...prev, sharedFile]);
         }
-        
+
         // Clear from localStorage
         localStorage.removeItem('selectedSharedItem');
       } catch (error) {
@@ -151,8 +187,9 @@ function Home() {
 
   // ================= Upload =================
   const handleUploadClick = () => fileInputRef.current.click();
-  
+
   const handleFolderUploadClick = () => folderInputRef.current.click();
+  const handleFolderFileUploadClick = () => folderFileInputRef.current.click();
 
   const handleFileUpload = async (e) => {
     const selectedFiles = Array.from(e.target.files);
@@ -163,10 +200,11 @@ function Home() {
         const formData = new FormData();
         formData.append('file', file);
         formData.append('uploader_id', currentUserId);
-        
+
         // If inside a folder, add folder_id
         if (currentFolderId) {
-          formData.append('folder_id', currentFolderId.toString());
+          const rawFolderId = currentFolderId.toString().replace("folder_", "");
+          formData.append('folder_id', rawFolderId);
         }
 
         const response = await DataService.post('file/upload', formData, {
@@ -178,7 +216,7 @@ function Home() {
         if (response.data.success) {
           // Add uploaded file to local state
           const newFile = {
-            id: response.data.file_id,
+            id: `file_${response.data.file_id}`,
             name: file.name,
             type: "file",
             mimeType: file.type,
@@ -215,11 +253,11 @@ function Home() {
     uploadedFiles.forEach((file) => {
       const pathParts = file.webkitRelativePath.split('/');
       let currentParentId = currentFolderId; // Start from current folder if inside one
-      
+
       // Create folders for each level in the path (except the last part which is the file)
       for (let i = 0; i < pathParts.length - 1; i++) {
         const folderName = pathParts.slice(0, i + 1).join('/');
-        
+
         if (!folderStructure[folderName]) {
           const folderId = `folder_${Date.now()}_${Math.random()}`;
           folderStructure[folderName] = {
@@ -249,7 +287,7 @@ function Home() {
     // Now add files with their proper parent folder IDs
     uploadedFiles.forEach((file) => {
       const pathParts = file.webkitRelativePath.split('/');
-      
+
       // Find the parent folder ID for this file
       let parentFolderId = currentFolderId;
       if (pathParts.length > 1) {
@@ -284,170 +322,338 @@ function Home() {
   };
 
   // ================= Folder Create =================
-  const handleCreateFolder = (folderName) => {
-    setFiles((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
+  // ================= Folder Create =================
+  const handleCreateFolder = async (folderName) => {
+    try {
+      setLoading(true);
+
+      // Backend model ke mutabiq data prepare karein
+      const folderData = {
         name: folderName,
-        type: "folder",
-        parentId: currentFolderId,
-        starred: false,
-        shared: false,
-        createdAt: new Date(),
-        permission: "edit",
-        isOwner: true,
-      },
-    ]);
+        owner_id: currentUserId,
+        parent_id: currentFolderId // Agar root par hai to null jayega
+      };
+
+      const response = await DataService.post('folder/create', folderData);
+
+      if (response.data.success) {
+        // Local state update karein taake UI foran change ho
+        const newFolder = {
+          id: response.data.folder_id, // API se aya hua real ID
+          folder_id: response.data.folder_id,
+          name: folderName,
+          type: "folder",
+          parentId: currentFolderId,
+          starred: false,
+          shared: false,
+          createdAt: new Date(),
+          permission: "edit",
+          isOwner: true,
+        };
+
+        setFiles((prev) => [...prev, newFolder]);
+        setModalOpen(false); // Modal band kar dein
+      }
+    } catch (error) {
+      console.error('Error creating folder:', error);
+      alert('Failed to create folder on server');
+    } finally {
+      setLoading(false);
+    }
   };
 
   // ================= Navigation =================
-  const openFolder = (id) => setCurrentFolderId(id);
+  const openFolder = async (id) => {
+    setCurrentFolderId(id);
+    // Sirf files refresh karo bina loading state ke
+    try {
+      const [foldersRes, filesRes] = await Promise.all([
+        DataService.get(`folder/list/${currentUserId}`),
+        DataService.get(`file/user/${currentUserId}`)
+      ]);
+
+      let allItems = [];
+
+      if (foldersRes.data.success) {
+        const folders = foldersRes.data.folders.map(f => ({
+          id: `folder_${f.folder_id}`,
+          folder_id: f.folder_id,
+          name: f.name,
+          type: "folder",
+          parentId: f.parent_id,
+          starred: false,
+          shared: false,
+          createdAt: f.created_date,
+          isOwner: true,
+          permission: "edit"
+        }));
+        allItems = [...allItems, ...folders];
+      }
+
+      if (filesRes.data.success) {
+        const userFiles = filesRes.data.files.map(apiFile => ({
+          id: `file_${apiFile.file_id}`,
+          file_id: apiFile.file_id,
+          name: apiFile.name,
+          type: "file",
+          mimeType: getFileMimeType(apiFile.name),
+          parentId: apiFile.folder_id,
+          starred: false,
+          shared: false,
+          createdAt: apiFile.created_date,
+          apiPath: apiFile.path,
+          permission: "edit",
+          isOwner: true,
+        }));
+        allItems = [...allItems, ...userFiles];
+      }
+
+      setFiles(allItems);
+    } catch (error) {
+      console.error('Error refreshing files:', error);
+    }
+  };
 
   const goBack = () => {
-    const parent = files.find((f) => f.id === currentFolderId);
+    const parent = files.find((f) => f.folder_id === currentFolderId);
     setCurrentFolderId(parent?.parentId ?? null);
+  };
+
+  // ================= Open File for Preview =================
+  const handleOpenFile = async (file) => {
+    setActiveFile(file);
+    setPreviewUrl(null);
+
+    if (file.file) {
+      const url = URL.createObjectURL(file.file);
+      setPreviewUrl(url);
+      return;
+    }
+
+    if (file.file_id) {
+      try {
+        const response = await DataService.get(`files/download/${file.file_id}`, {
+          responseType: 'blob',
+        });
+
+        console.log("=== DEBUG ===");
+        console.log("file:", file);
+        console.log("response.data:", response.data);
+        console.log("response.data.type:", response.data.type);
+        console.log("response.data.size:", response.data.size);
+        console.log("response.status:", response.status);
+        console.log("response.headers:", response.headers);
+
+        const mimeType = file.mimeType || response.data.type || 'application/octet-stream';
+        const blob = new Blob([response.data], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+
+        console.log("blob:", blob);
+        console.log("url:", url);
+
+        setPreviewUrl(url);
+      } catch (error) {
+        console.error('Full error:', error);
+        console.error('Error response:', error.response);
+      }
+    }
   };
 
   // ================= Actions =================
   const toggleStar = async (file) => {
-    if (!file.file_id) {
-      alert("Cannot star folders or local files yet");
-      return;
-    }
-
     try {
-      const isStarred = starredFileIds.includes(file.file_id);
-      
-      if (isStarred) {
-        // Unstar
-        await DataService.delete('star/file', {
-          data: {
+      const isStarred = file.starred;
+
+      if (file.type === "folder") {
+        // ✅ FIXED: Folder star uses single toggle endpoint (POST folder/star/toggle)
+        await DataService.post('folder/star/toggle', {
+          folder_id: file.folder_id,
+          user_id: parseInt(currentUserId)
+        });
+      } else {
+        // File star: same as before
+        const endpoint = 'star/file';
+        if (isStarred) {
+          await DataService.delete(endpoint, {
+            data: {
+              user_id: parseInt(currentUserId),
+              file_id: file.file_id
+            }
+          });
+        } else {
+          await DataService.post(endpoint, {
             user_id: parseInt(currentUserId),
             file_id: file.file_id
-          }
-        });
-        
-        setStarredFileIds(prev => prev.filter(id => id !== file.file_id));
-      } else {
-        // Star
-        await DataService.post('star/file', {
-          user_id: parseInt(currentUserId),
-          file_id: file.file_id
-        });
-        
-        setStarredFileIds(prev => [...prev, file.file_id]);
+          });
+        }
       }
 
-      // Update files state
-      setFiles((prev) =>
-        prev.map((f) =>
-          f.file_id === file.file_id ? { ...f, starred: !isStarred } : f
-        )
-      );
+      // UI update
+      setFiles(prev => prev.map(f =>
+        f.id === file.id ? { ...f, starred: !isStarred } : f
+      ));
+
     } catch (error) {
       console.error('Error toggling star:', error);
-      
-      // Check if it's a conflict error (already starred)
-      if (error.response?.status === 409) {
-        alert('This file is already starred');
-      } else {
-        alert('Failed to update star status');
-      }
+      alert('Failed to update star status');
     }
-    
-    setActiveMenu(null);
+    setActiveMenu({ id: null, section: null });
   };
 
   const toggleShare = (file) => {
     setSelectedFile(file);
     setShareModalOpen(true);
-    setActiveMenu(null);
+    setActiveMenu({ id: null, section: null });
   };
 
   const handleRename = async (file) => {
     const newName = prompt("Enter new name:", file.name);
-    if (newName && newName !== file.name) {
-      try {
-        // TODO: Add API call to rename file
-        // await DataService.put(`file/${file.file_id}`, { name: newName });
-        
-        setFiles((prev) =>
-          prev.map((f) =>
-            f.id === file.id ? { ...f, name: newName } : f
-          )
-        );
-      } catch (error) {
-        console.error('Error renaming file:', error);
-        alert('Failed to rename file');
+    if (!newName || newName === file.name) return;
+
+    try {
+      // ✅ FIXED: folder rename endpoint same rakha, file rename -> files/rename
+      const endpoint = file.type === "folder" ? 'folder/rename' : 'files/rename';
+      const payload = file.type === "folder"
+        ? { folder_id: file.folder_id, new_name: newName }
+        : { file_id: file.file_id, new_name: newName, user_id: parseInt(currentUserId) };
+
+      const response = await DataService.put(endpoint, payload);
+
+      if (response.data.success) {
+        setFiles(prev => prev.map(f =>
+          f.id === file.id ? { ...f, name: newName } : f
+        ));
       }
+    } catch (error) {
+      alert("Rename failed");
     }
-    setActiveMenu(null);
+    setActiveMenu({ id: null, section: null });
   };
 
   const handleDelete = async (file) => {
     if (window.confirm(`Delete "${file.name}"?`)) {
       try {
-        // TODO: Add API call to delete file
-        // await DataService.delete(`file/${file.file_id}`);
-        
-        setFiles((prev) => prev.filter((f) => f.id !== file.id));
+        setLoading(true);
+
+        let response;
+
+        if (file.type === "folder") {
+          // Folder delete endpoint same rakha
+          response = await DataService.delete(`folder/delete/${file.folder_id}`);
+        } else {
+          // ✅ FIXED: files/delete/{file_id}?user_id={user_id}
+          response = await DataService.delete(
+            `files/delete/${file.file_id}?user_id=${currentUserId}`
+          );
+        }
+
+        if (response.data.success) {
+          setFiles((prev) => prev.filter((f) => f.id !== file.id));
+        }
       } catch (error) {
-        console.error('Error deleting file:', error);
-        alert('Failed to delete file');
+        console.error('Error deleting:', error);
+        alert('Failed to delete from server');
+      } finally {
+        setLoading(false);
       }
     }
-    setActiveMenu(null);
+    setActiveMenu({ id: null, section: null });
   };
 
   const handleDownload = async (file) => {
-    if (file.type === "folder") return;
-    
     try {
-      // If file object exists (recently uploaded), use blob
-      if (file.file) {
-        const url = URL.createObjectURL(file.file);
+      setLoading(true);
+      let endpoint = "";
+      let fileName = file.name;
+
+      if (file.type === "folder") {
+        const folderContents = files.filter((f) => f.parentId === file.id && f.type === "file");
+
+        if (folderContents.length === 0) {
+          alert("This folder is empty or contains no downloadable files.");
+          return;
+        }
+
+        const JSZip = (await import("jszip")).default;
+        const zip = new JSZip();
+
+        for (const f of folderContents) {
+          try {
+            const res = await DataService.get(`files/download/${f.file_id}`, {
+              responseType: "blob",
+            });
+            zip.file(f.name, res.data);
+          } catch (err) {
+            console.error(`Failed to fetch file: ${f.name}`, err);
+          }
+        }
+
+        const zipBlob = await zip.generateAsync({ type: "blob" });
+        const url = window.URL.createObjectURL(zipBlob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = file.name;
-        a.click();
-      } else if (file.apiPath) {
-        // Download from server using apiPath
-        const response = await DataService.get(`file/download/${file.file_id}`, {
-          responseType: 'blob'
-        });
-        
-        const url = window.URL.createObjectURL(new Blob([response.data]));
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = file.name;
+        a.download = `${file.name}.zip`;
+        document.body.appendChild(a);
         a.click();
         window.URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+        return;
       } else {
-        alert("File path not available");
+        // files/download/{file_id}
+        endpoint = `files/download/${file.file_id}`;
       }
-    } catch (error) {
-      console.error('Error downloading file:', error);
-      alert('Failed to download file');
-    }
-    
-    setActiveMenu(null);
-  };
 
+      const response = await DataService.get(endpoint, {
+        responseType: 'blob'
+      });
+
+      // Download process
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+
+    } catch (error) {
+      console.error('Download error:', error);
+      alert('Failed to download item');
+    } finally {
+      setLoading(false);
+      setActiveMenu({ id: null, section: null });
+    }
+  };
   // ================= Filtering =================
   const searchedItems = files.filter((f) =>
     f.name.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  const recentFiles = searchedItems.filter(
-    (f) => f.parentId === null
-  );
+  const recentFiles = files
+    .filter((f) => f.parentId === null)
+    .filter((f) =>
+      f.name.toLowerCase().includes(searchTerm.toLowerCase())
+    );
 
-  const starredFiles = searchedItems.filter((f) => f.starred);
-  const sharedFiles = searchedItems.filter((f) => f.shared);
+  const starredFiles = files
+    .filter((f) => f.starred)
+    .filter((f) =>
+      f.name.toLowerCase().includes(searchTerm.toLowerCase())
+    );
+
+  const sharedFiles = files
+    .filter((f) => f.shared)
+    .filter((f) =>
+      f.name.toLowerCase().includes(searchTerm.toLowerCase())
+    );
 
   // Files inside the currently open folder
-  const folderFiles = files.filter((f) => f.parentId === currentFolderId);
+  const folderFiles = files
+    .filter((f) => f.parentId === currentFolderId)
+    .filter((f) =>
+      f.name.toLowerCase().includes(searchTerm.toLowerCase())
+    );
 
   // ================= File Icon =================
   const getFileIcon = (file) => {
@@ -461,19 +667,23 @@ function Home() {
   };
 
   // ================= File Row =================
-  const FileRow = ({ file }) => {
-    const isOpen = activeMenu === file.id;
+  const FileRow = ({ file, section }) => {
+    const isOpen =
+      activeMenu.id === file.id &&
+      activeMenu.section === section;
+
     const hasEditPermission = file.permission === "edit" || file.isOwner;
     const hasViewPermission = file.permission === "view" || hasEditPermission;
 
     return (
       <div className="flex items-center justify-between px-6 py-4 border-b hover:bg-green-50 relative">
+        {/* Name + Icon */}
         <div
-          className="flex items-center gap-3 cursor-pointer"
+          className="flex items-center gap-3 cursor-pointer flex-1"
           onClick={() =>
             file.type === "folder"
-              ? openFolder(file.id)
-              : setActiveFile(file)
+              ? openFolder(file.folder_id)  // passes 5 (raw numeric ID)
+              : handleOpenFile(file)
           }
         >
           {getFileIcon(file)}
@@ -489,10 +699,25 @@ function Home() {
           </div>
         </div>
 
+        {/* Date & Time — Folder component jaisi design */}
+        <div className="hidden md:flex flex-col text-right mr-8 w-32 shrink-0">
+          <span className="text-sm text-gray-600">
+            {file.createdAt ? new Date(file.createdAt).toLocaleDateString() : ""}
+          </span>
+          <span className="text-xs text-gray-400">
+            {file.createdAt ? new Date(file.createdAt).toLocaleTimeString() : ""}
+          </span>
+        </div>
+
+        {/* 3-dot Menu */}
         <div className="relative">
           <button
             onClick={() =>
-              setActiveMenu(isOpen ? null : file.id)
+              setActiveMenu(
+                isOpen
+                  ? { id: null, section: null }
+                  : { id: file.id, section }
+              )
             }
             className="p-2 hover:bg-green-100 rounded-full"
           >
@@ -500,59 +725,16 @@ function Home() {
           </button>
 
           {isOpen && (
-            <div className="absolute right-0 mt-2 w-44 bg-white border rounded-lg shadow-lg z-50">
-              {/* Star - Always visible */}
-              <button
-                onClick={() => toggleStar(file)}
-                className="flex items-center gap-2 px-4 py-2 hover:bg-green-50 w-full text-sm"
-              >
-                <Star 
-                  size={16} 
-                  className={file.starred ? "fill-yellow-400 text-yellow-400" : ""} 
-                />
-                {file.starred ? "Unstar" : "Star"}
-              </button>
-
-              {/* Download/Save - Visible for view and edit permissions */}
-              {hasViewPermission && (
-                <button
-                  onClick={() => handleDownload(file)}
-                  className="flex items-center gap-2 px-4 py-2 hover:bg-green-50 w-full text-sm"
-                >
-                  <Download size={16} />
-                  Save
-                </button>
-              )}
-
-              {/* Share, Rename, Delete - Only for edit permission or owner */}
-              {hasEditPermission && (
-                <>
-                  <button
-                    onClick={() => toggleShare(file)}
-                    className="flex items-center gap-2 px-4 py-2 hover:bg-green-50 w-full text-sm"
-                  >
-                    <Share2 size={16} />
-                    {file.shared ? "Manage Share" : "Share"}
-                  </button>
-
-                  <button
-                    onClick={() => handleRename(file)}
-                    className="flex items-center gap-2 px-4 py-2 hover:bg-green-50 w-full text-sm"
-                  >
-                    <Edit3 size={16} />
-                    Rename
-                  </button>
-
-                  <button
-                    onClick={() => handleDelete(file)}
-                    className="flex items-center gap-2 px-4 py-2 hover:bg-red-50 text-red-600 w-full text-sm"
-                  >
-                    <Trash2 size={16} />
-                    Delete
-                  </button>
-                </>
-              )}
-            </div>
+            <FileActionMenu
+              file={file}
+              hasEditPermission={hasEditPermission}
+              hasViewPermission={hasViewPermission}
+              onStar={toggleStar}
+              onDownload={handleDownload}
+              onShare={toggleShare}
+              onRename={handleRename}
+              onDelete={handleDelete}
+            />
           )}
         </div>
       </div>
@@ -568,14 +750,14 @@ function Home() {
           placeholder="Search files..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          className="bg-green-100 px-4 py-2 rounded-lg w-1/3 focus:ring-2 focus:ring-green-500 outline-none"
+          className="bg-green-100 px-4 py-2 rounded-lg w-1/3 focus:ring-2 focus:ring-green-900 outline-none"
         />
 
         <div className="flex gap-3">
           <button
             onClick={handleUploadClick}
             disabled={loading}
-            className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg disabled:opacity-50"
+            className="bg-green-800 hover:bg-green-700 text-white px-4 py-2 rounded-lg disabled:opacity-50"
           >
             {loading ? "Uploading..." : "Upload File"}
           </button>
@@ -583,14 +765,14 @@ function Home() {
           <button
             onClick={handleFolderUploadClick}
             disabled={loading}
-            className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg disabled:opacity-50"
+            className="bg-green-800 hover:bg-green-700 text-white px-4 py-2 rounded-lg disabled:opacity-50"
           >
             {loading ? "Uploading..." : "Upload Folder"}
           </button>
 
           <button
             onClick={() => setModalOpen(true)}
-            className="border border-green-600 text-green-700 px-4 py-2 rounded-lg hover:bg-green-50"
+            className="border border-green-800 text-green-800 px-4 py-2 rounded-lg hover:bg-green-50"
           >
             New Folder
           </button>
@@ -614,6 +796,13 @@ function Home() {
         directory=""
         multiple
       />
+      <input
+        type="file"
+        multiple
+        ref={folderFileInputRef}
+        onChange={handleFileUpload}
+        className="hidden"
+      />
 
       {/* BACK BUTTON */}
       {currentFolderId !== null && (
@@ -631,12 +820,18 @@ function Home() {
       {currentFolderId !== null && (
         <div className="max-w-6xl mx-auto mt-6">
           {/* Share Folder button */}
-          <div className="flex justify-end mb-4">
+          <div className="flex justify-end mb-4 gap-3">
+            {/* NEW: Upload File button */}
+            <button
+              onClick={handleFolderFileUploadClick}
+              disabled={loading}
+              className="bg-green-800 hover:bg-green-700 text-white px-4 py-2 rounded-lg disabled:opacity-50"
+            >
+              {loading ? "Uploading..." : "Upload File"}
+            </button>
             <button
               onClick={() => {
-                const currentFolder = files.find(
-                  (f) => f.id === currentFolderId
-                );
+                const currentFolder = files.find((f) => f.folder_id === currentFolderId);
                 if (currentFolder && (currentFolder.isOwner || currentFolder.permission === "edit")) {
                   setSelectedFile(currentFolder);
                   setShareModalOpen(true);
@@ -654,7 +849,9 @@ function Home() {
           {/* Files inside current folder */}
           <section className="bg-white rounded-xl shadow">
             {folderFiles.length > 0 ? (
-              folderFiles.map((file) => <FileRow key={file.id} file={file} />)
+              folderFiles.map((file) => (
+                <FileRow key={file.id} file={file} section="folder" />
+              ))
             ) : (
               <div className="p-6 text-gray-500 text-center">
                 No files or folders in this folder yet.
@@ -674,7 +871,7 @@ function Home() {
             </h2>
             {recentFiles.length > 0 ? (
               recentFiles.map((file) => (
-                <FileRow key={file.id} file={file} />
+                <FileRow key={file.id} file={file} section="recent" />
               ))
             ) : (
               <div className="p-6 text-gray-500 text-center">
@@ -690,7 +887,7 @@ function Home() {
             </h2>
             {starredFiles.length > 0 ? (
               starredFiles.map((file) => (
-                <FileRow key={file.id} file={file} />
+                <FileRow key={file.id} file={file} section="starred" />
               ))
             ) : (
               <div className="p-6 text-gray-500 text-center">
@@ -706,7 +903,7 @@ function Home() {
             </h2>
             {sharedFiles.length > 0 ? (
               sharedFiles.map((file) => (
-                <FileRow key={file.id} file={file} />
+                <FileRow key={file.id} file={file} section="shared" />
               ))
             ) : (
               <div className="p-6 text-gray-500 text-center">
@@ -717,33 +914,65 @@ function Home() {
         </>
       )}
 
-      {/* PREVIEW */}
+      {/* ================= PREVIEW MODAL ================= */}
       {activeFile && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
           <div className="bg-white w-4/5 h-4/5 rounded-xl flex flex-col">
             <div className="flex justify-between items-center p-4 border-b">
               <span className="font-semibold">{activeFile.name}</span>
-              <button onClick={() => setActiveFile(null)}>
+              <button
+                onClick={() => {
+                  setActiveFile(null);
+                  setPreviewUrl(null);
+                }}
+              >
                 <X />
               </button>
             </div>
 
             <div className="flex-1 bg-gray-100 overflow-auto p-4">
-              {activeFile.file && activeFile.mimeType?.includes("image") ? (
-                <img
-                  src={URL.createObjectURL(activeFile.file)}
-                  className="max-w-full h-auto mx-auto"
-                  alt=""
-                />
-              ) : activeFile.file ? (
-                <iframe
-                  src={URL.createObjectURL(activeFile.file)}
-                  className="w-full h-full"
-                  title="preview"
-                />
+              {previewUrl ? (
+                activeFile.mimeType?.includes("image") ? (
+                  <img
+                    src={previewUrl}
+                    className="max-w-full h-auto mx-auto"
+                    alt={activeFile.name}
+                  />
+                ) : activeFile.mimeType?.includes("pdf") ? (
+                  <iframe
+                    src={previewUrl}
+                    className="w-full h-full min-h-[600px]"
+                    title="preview"
+                  />
+                ) : activeFile.mimeType?.includes("text") ? (
+                  <iframe
+                    src={previewUrl}
+                    className="w-full h-full min-h-[600px]"
+                    title="preview"
+                  />
+                ) : activeFile.mimeType?.includes("word") ||
+                  activeFile.mimeType?.includes("officedocument") ? (
+                  <div className="flex flex-col items-center justify-center h-full gap-4">
+                    <p className="text-gray-600">
+                      Word documents can't be previewed directly.
+                    </p>
+                    <button
+                      onClick={() => handleDownload(activeFile)}
+                      className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700"
+                    >
+                      Download to Open
+                    </button>
+                  </div>
+                ) : (
+                  <iframe
+                    src={previewUrl}
+                    className="w-full h-full min-h-[600px]"
+                    title="preview"
+                  />
+                )
               ) : (
                 <div className="flex items-center justify-center h-full">
-                  <p className="text-gray-500">Preview not available for server files</p>
+                  <p className="text-gray-500">Loading preview...</p>
                 </div>
               )}
             </div>

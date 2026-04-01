@@ -43,26 +43,45 @@ export default function SignUp() {
   };
 
   return (
-    <div className="min-h-screen flex relative">
+    <div className="min-h-screen flex flex-col md:flex-row relative">
+      
+      {/* Top Left Logo */}
+      <img
+        src={logo}
+        alt="Logo"
+        className="w-14 h-14 md:w-18 md:h-18 absolute top-4 left-4"
+      />
+
       {/* Left Side */}
-      <div className="w-1/2 bg-green-900 text-white flex flex-col items-center justify-center px-8">
-        <h1 className="text-4xl font-bold mb-4">Create Your Account</h1>
-        <p className="text-lg text-green-100 text-center max-w-md">
+      <div className="w-full md:w-1/2 bg-green-900 text-white flex flex-col items-center justify-center px-6 md:px-8 py-16 md:py-0 text-center md:text-left">
+        <h1 className="text-3xl sm:text-4xl md:text-6xl font-bold mb-4 leading-tight">
+          Create Your Account
+        </h1>
+        <p className="text-lg sm:text-xl md:text-2xl text-green-100 max-w-md">
           Join Dropbox to store, manage, and share your files securely.
         </p>
       </div>
 
       {/* Right Side */}
-      <div className="w-1/2 bg-white flex flex-col items-center justify-center">
-        <img src={logo} alt="Logo" className="w-14 h-14 mb-6" />
+      <div className="w-full md:w-1/2 bg-white flex flex-col items-center justify-center py-12 md:py-0 px-4">
+        
+        <img
+          src={logo}
+          alt="Logo"
+          className="w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 mb-6"
+        />
 
         <form
           onSubmit={handleSubmit}
-          className="w-80 space-y-4 bg-white p-8 rounded shadow-md"
+          className="w-full max-w-md space-y-4 bg-white p-6 md:p-8 rounded shadow-md"
         >
-          <h2 className="text-2xl font-bold text-center">Sign Up</h2>
+          <h2 className="text-xl md:text-2xl font-bold text-center">
+            Sign Up
+          </h2>
 
-          {error && <p className="text-red-500 text-sm text-center">{error}</p>}
+          {error && (
+            <p className="text-red-500 text-sm text-center">{error}</p>
+          )}
 
           <input
             type="text"

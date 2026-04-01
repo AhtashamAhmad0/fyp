@@ -15,35 +15,35 @@ export default function DashboardLayout() {
   ];
 
   return (
-    <div className="min-h-screen flex bg-gray-50 font-sans">
-      {/* Sidebar */}
+    <div className="min-h-screen flex bg-gray-50 font-sans text-gray-900">
+      {/* Sidebar - Deep Green 900 */}
       <aside
         className={`${
           sidebarOpen ? "w-64" : "w-20"
-        } bg-white border-r border-gray-200 transition-all duration-300 flex flex-col`}
+        } bg-green-900 transition-all duration-300 flex flex-col shadow-2xl z-20`}
       >
-        <div className="p-6 flex items-center gap-3">
-          <div className="bg-emerald-600 p-2 rounded-lg text-white">
+        <div className="p-6 flex items-center gap-3 border-b border-green-800/50">
+          <div className="bg-white p-2 rounded-lg text-green-900 shadow-sm">
             <FaFolder size={20} />
           </div>
-          {sidebarOpen && <span className="font-bold text-xl text-gray-800">DropBox</span>}
+          {sidebarOpen && <span className="font-bold text-xl text-white tracking-tight">DropBox</span>}
         </div>
 
-        <nav className="flex-1 px-4 space-y-2 mt-4">
+        <nav className="flex-1 px-3 space-y-1 mt-6 ">
           {links.map((link) => {
             const isActive = location.pathname === link.path;
             return (
               <Link
                 key={link.name}
                 to={link.path}
-                className={`flex items-center gap-4 px-4 py-3 rounded-xl transition-colors ${
+                className={`flex items-center gap-4 px-4 py-3 rounded-lg transition-all duration-200 ${
                   isActive
-                    ? "bg-emerald-50 text-emerald-700 font-semibold"
-                    : "text-gray-500 hover:bg-gray-100"
+                    ? "bg-green-800 text-white shadow-lg"
+                    : "text-green-100 hover:bg-green-800/40 hover:text-white"
                 }`}
               >
-                <span className={isActive ? "text-emerald-600" : ""}>{link.icon}</span>
-                {sidebarOpen && <span>{link.name}</span>}
+                <span className={isActive ? "text-white" : "text-green-300"}>{link.icon}</span>
+                {sidebarOpen && <span className="text-sm font-medium">{link.name}</span>}
               </Link>
             );
           })}
@@ -52,32 +52,32 @@ export default function DashboardLayout() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col">
-        {/* Top Navbar */}
-        <header className="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-8">
+        {/* Top Navbar - Green 900 */}
+        <header className="h-16 bg-green-900 flex items-center justify-between px-8 shadow-md border-l border-green-800">
           <button 
             onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="text-gray-500 hover:text-emerald-600 transition-colors"
+            className="text-green-100 hover:text-white p-2 rounded-full hover:bg-green-800 transition-colors"
           >
-            <FaBars size={20} />
+            <FaBars size={18} />
           </button>
 
-          <div className="flex items-center gap-4">
-            <div className="text-right mr-2">
-              <p className="text-sm font-medium text-gray-700">Hammad arshad</p>
-              
+          <div className="flex items-center gap-6">
+            <div className="text-right border-r border-green-800 pr-4">
+              <p className="text-sm font-semibold text-white">Hammad Arshad</p>
             </div>
+            
             <button
               onClick={() => navigate("/signin")}
-              className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg transition-all shadow-sm"
+              className="flex items-center gap-2 bg-green-50 text-green-900 hover:bg-white px-4 py-2 rounded-lg font-bold text-xs transition-all transform hover:scale-105 active:scale-95 shadow-sm"
             >
-              <FaSignOutAlt size={14} />
-              <span>Logout</span>
+              <FaSignOutAlt />
+              <span>LOGOUT</span>
             </button>
           </div>
         </header>
 
-        {/* Dynamic Page Content (Outlet) */}
-        <main className="p-8 overflow-y-auto">
+        {/* Dynamic Page Content */}
+        <main className="p-8 overflow-y-auto bg-gray-50 flex-1">
           <div className="max-w-6xl mx-auto">
             <Outlet />
           </div>

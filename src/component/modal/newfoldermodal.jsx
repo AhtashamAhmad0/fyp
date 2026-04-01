@@ -36,7 +36,7 @@ function NewFolderModal({ isOpen, onClose, onCreate }) {
 
           <button
             onClick={handleCreate}
-            className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
+            className="px-4 py-2 bg-green-800 text-white rounded-md hover:bg-blue-700"
           >
             Create
           </button>
