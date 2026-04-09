@@ -1,106 +1,53 @@
-import { useState } from "react";
-import { Bell, Users, FileText, Folder, Share2, Star, Download } from "lucide-react";
-
+import { useState, useEffect } from "react";
+import { Bell, Users, Share2, Folder, FileText } from "lucide-react";
+import DataService from "../service/axios";
 export default function Notifications() {
-  const [activeTab, setActiveTab] = useState("general"); // "general" or "team"
+  const [activeTab, setActiveTab] = useState("general");
+  const [notifications, setNotifications] = useState([]);
+  const [teamActivity, setTeamActivity] = useState([]);
+  const [loading, setLoading] = useState(false);
 
-  // Dummy General Notifications
-  const generalNotifications = [
-  
-    {
-      id: 2,
-      message: "  Welcome to dropbox! Get started by uploading your first file.",
-      type: "info",
-      time: "5 hours ago",
-      icon: <Bell size={18} />,
-    },
-    {
-      id: 4,
-      message: "Your storage is almost full. Consider upgrading your plan.",
-      type: "warning",
-      time: "2 days ago",
-      icon: <Bell size={18} />,
-    },
-    {
-      id: 5,
-      message: "System maintenance scheduled for tonight at 2 AM.",
-      type: "info",
-      time: "3 days ago",
-      icon: <Bell size={18} />,
-    },
-  ];
+  const user = JSON.parse(localStorage.getItem("user"));
+  const currentUserId = user?.user_id;
 
-  // Dummy Team Activity Notifications with Muslim names
-  const teamNotifications = [
-    {
-      id: 1,
-      userName: "Hammad Arshad",
-      action: "shared a file",
-      itemName: "Project_Proposal.pdf",
-      itemType: "file",
-      permission: "edit",
-      time: "15 minutes ago",
-      icon: <Share2 size={18} />,
-    },
-  
-    {
-      id: 2,
-      userName: "Hammad Arshad",
-      action: "downloaded your file",
-      itemName: "Invoice_December.xlsx",
-      itemType: "file",
-      time: "3 hours ago",
-      icon: <Download size={18} />,
-    },
-    {
-      id: 4,
-      userName: "Ahtasham Ahmed",
-      action: "shared a file",
-      itemName: "Design_Guidelines.docx",
-      itemType: "file",
-      permission: "edit",
-      time: "4 hours ago",
-      icon: <Share2 size={18} />,
-    },
-   
- 
-    {
-      id: 8,
-      userName: "Zeeshan",
-      action: "shared a folder",
-      itemName: "Team Resources",
-      itemType: "folder",
-      permission: "edit",
-      time: "1 day ago",
-      icon: <Share2 size={18} />,
-    },
+  useEffect(() => {
+    fetchNotifications();
+    fetchTeamActivity();
+  }, []);
 
-    {
-      id: 11,
-      userName: "Malika Fatima",
-      action: "starred your file",
-      itemName: "Annual_Summary.pdf",
-      itemType: "file",
-      time: "2 days ago",
-      icon: <Star size={18} />,
-    },
-
-  ];
-
-  // Get border color based on notification type
-  const getBorderColor = (type) => {
-    switch (type) {
-      case "success":
-        return "border-green-600";
-      case "info":
-        return "border-blue-600";
-      case "warning":
-        return "border-yellow-600";
-      case "error":
-        return "border-red-600";
-      default:
-        return "border-gray-600";
+  const fetchNotifications = async () => {
+    try {
+      setLoading(true);
+      const res = await DataService.get(`activity/notifications/${currentUserId}`);
+      if (res.data.success) setNotifications(res.data.data);
+    } catch (err) {
+      console.error("Error fetching notifications:", err);
+    } finally {
+      setLoading(false);
     }
+  };
+
+  const fetchTeamActivity = async () => {
+    try {
+      const res = await DataService.get(`activity/team/${currentUserId}`);
+      if (res.data.success) setTeamActivity(res.data.data);
+    } catch (err) {
+      console.error("Error fetching team activity:", err);
+    }
+  };
+
+  const getIcon = (action) => {
+    switch (action) {
+      case "file_share": return <Share2 size={20} className="text-blue-500" />;
+      case "folder_share": return <Folder size={20} className="text-green-500" />;
+      case "folder_edit": return <FileText size={20} className="text-yellow-500" />;
+      default: return <Bell size={20} className="text-gray-500" />;
+    }
+  };
+
+  const formatDate = (dateStr) => {
+    const d = new Date(dateStr);
+    return d.toLocaleDateString() + " " + d.toLocaleTimeString();
   };
 
   return (
@@ -108,113 +55,67 @@ export default function Notifications() {
       <h1 className="text-2xl font-bold mb-4 text-gray-800">Notifications</h1>
       <p className="text-gray-700 mb-6">Stay updated with your latest activities.</p>
 
-      {/* Tabs */}
+      {/* Tabs — unchanged */}
       <div className="flex gap-2 mb-6 border-b border-gray-300">
-        <button
-          onClick={() => setActiveTab("general")}
-          className={`px-6 py-3 font-semibold transition-all ${
-            activeTab === "general"
-              ? "border-b-4 border-green-600 text-green-700"
-              : "text-gray-600 hover:text-green-600"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <Bell size={20} />
-            Notifications
-          </div>
+        <button onClick={() => setActiveTab("general")}
+          className={`px-6 py-3 font-semibold transition-all ${activeTab === "general" ? "border-b-4 border-green-600 text-green-700" : "text-gray-600 hover:text-green-600"}`}>
+          <div className="flex items-center gap-2"><Bell size={20} />Notifications</div>
         </button>
-        <button
-          onClick={() => setActiveTab("team")}
-          className={`px-6 py-3 font-semibold transition-all ${
-            activeTab === "team"
-              ? "border-b-4 border-green-600 text-green-700"
-              : "text-gray-600 hover:text-green-600"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <Users size={20} />
-            Team Activity
-          </div>
+        <button onClick={() => setActiveTab("team")}
+          className={`px-6 py-3 font-semibold transition-all ${activeTab === "team" ? "border-b-4 border-green-600 text-green-700" : "text-gray-600 hover:text-green-600"}`}>
+          <div className="flex items-center gap-2"><Users size={20} />Team Activity</div>
         </button>
       </div>
 
-      {/* General Notifications */}
+      {/* General Notifications Tab */}
       {activeTab === "general" && (
-        <div className="space-y-3">
-          {generalNotifications.length > 0 ? (
-            generalNotifications.map((notification) => (
-              <div
-                key={notification.id}
-                className={`p-4 bg-white rounded-lg shadow border-l-4 ${getBorderColor(
-                  notification.type
-                )} hover:shadow-md transition-shadow`}
-              >
-                <div className="flex items-start gap-3">
-                  <div className="mt-1 text-gray-600">{notification.icon}</div>
-                  <div className="flex-1">
-                    <p className="text-gray-800">{notification.message}</p>
-                    <p className="text-xs text-gray-500 mt-1">{notification.time}</p>
-                  </div>
+        <div className="bg-white rounded-xl shadow">
+          {loading ? (
+            <p className="p-6 text-gray-500 text-center">Loading...</p>
+          ) : notifications.length === 0 ? (
+            <p className="p-6 text-gray-500 text-center">No notifications yet.</p>
+          ) : (
+            notifications.map((n, i) => (
+              <div key={i} className={`flex items-start gap-4 px-6 py-4 border-b border-l-4 border-l-blue-500 hover:bg-green-50`}>
+                <div className="mt-1">{getIcon(n.action)}</div>
+                <div className="flex-1">
+                  <p className="text-gray-800 font-medium">
+                    <span className="text-green-700">{n.actor}</span> shared a file with you
+                  </p>
+                  <p className="text-sm text-gray-600">
+                    File: <span className="font-semibold">{n.entity_name}</span> •
+                    Permission: <span className={`font-semibold ${n.permission === "edit" ? "text-green-600" : "text-blue-600"}`}>
+                      {n.permission === "edit" ? "Can Edit" : "Can View"}
+                    </span>
+                  </p>
+                  <p className="text-xs text-gray-400 mt-1">{formatDate(n.created_at)}</p>
                 </div>
               </div>
             ))
-          ) : (
-            <div className="p-6 bg-white rounded-lg shadow text-center text-gray-500">
-              No general notifications yet.
-            </div>
           )}
         </div>
       )}
 
-      {/* Team Activity Notifications */}
+      {/* Team Activity Tab */}
       {activeTab === "team" && (
-        <div className="space-y-3">
-          {teamNotifications.length > 0 ? (
-            teamNotifications.map((notification) => (
-              <div
-                key={notification.id}
-                className="p-4 bg-white rounded-lg shadow border-l-4 border-green-600 hover:shadow-md transition-shadow"
-              >
-                <div className="flex items-start gap-3">
-                  <div className="mt-1 text-green-600">{notification.icon}</div>
-                  <div className="flex-1">
-                    <p className="text-gray-800">
-                      <strong className="text-green-700">{notification.userName}</strong>{" "}
-                      {notification.action}{" "}
-                      <strong>"{notification.itemName}"</strong>
-                      {notification.permission && (
-                        <span className="text-sm text-gray-600">
-                          {" "}
-                          with{" "}
-                          <span
-                            className={`font-semibold ${
-                              notification.permission === "edit"
-                                ? "text-blue-600"
-                                : "text-gray-600"
-                            }`}
-                          >
-                            {notification.permission}
-                          </span>{" "}
-                          permission
-                        </span>
-                      )}
-                    </p>
-                    <div className="flex items-center gap-2 mt-2">
-                      {notification.itemType === "folder" ? (
-                        <Folder size={16} className="text-green-600" />
-                      ) : (
-                        <FileText size={16} className="text-gray-600" />
-                      )}
-                      <p className="text-xs text-gray-500">{notification.time}</p>
-                    </div>
-                  </div>
+        <div className="bg-white rounded-xl shadow">
+          {teamActivity.length === 0 ? (
+            <p className="p-6 text-gray-500 text-center">No team activity yet.</p>
+          ) : (
+            teamActivity.map((n, i) => (
+              <div key={i} className="flex items-start gap-4 px-6 py-4 border-b border-l-4 border-l-green-500 hover:bg-green-50">
+                <div className="mt-1">{getIcon(n.action)}</div>
+                <div className="flex-1">
+                  <p className="text-gray-800 font-medium">
+                    <span className="text-green-700">{n.actor}</span> {n.description || n.action}
+                  </p>
+                  <p className="text-sm text-gray-600">
+                    Folder: <span className="font-semibold">{n.entity_name}</span>
+                  </p>
+                  <p className="text-xs text-gray-400 mt-1">{formatDate(n.created_at)}</p>
                 </div>
               </div>
             ))
-          ) : (
-            <div className="p-6 bg-white rounded-lg shadow text-center text-gray-500">
-              No team activity yet.
-            </div>
           )}
         </div>
       )}

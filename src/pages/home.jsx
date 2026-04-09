@@ -59,61 +59,84 @@ function Home() {
     loadData();
   }, [currentUserId]);
 
-  const fetchFiles = async () => {
-    try {
-      setLoading(true);
+ const fetchFiles = async () => {
+  try {
+    setLoading(true);
 
-      // Dono APIs ko parallel call karein: User ke folders aur User ki files
-      const [foldersRes, filesRes] = await Promise.all([
-        DataService.get(`folder/list/${currentUserId}`),
-        DataService.get(`file/user/${currentUserId}`)
-      ]);
+    // Own folders and files — these must work
+    const [foldersRes, filesRes] = await Promise.all([
+      DataService.get(`folder/list/${currentUserId}`),
+      DataService.get(`file/user/${currentUserId}`),
+    ]);
 
-      let allItems = [];
+    let allItems = [];
 
-      // 1. Folders ko list mein shamil karein
-      if (foldersRes.data.success) {
-        const folders = foldersRes.data.folders.map(f => ({
-          id: `folder_${f.folder_id}`, // UI unique key
-          folder_id: f.folder_id,
-          name: f.name,
-          type: "folder",
-          parentId: f.parent_id,
-          starred: false, // Default false, starred API se update hoga
-          shared: false,
-          createdAt: f.created_date,
-          isOwner: true,
-          permission: "edit"
-        }));
-        allItems = [...allItems, ...folders];
-      }
-
-      // 2. Files ko list mein shamil karein
-      if (filesRes.data.success) {
-        const userFiles = filesRes.data.files.map(apiFile => ({
-          id: `file_${apiFile.file_id}`, // UI unique key
-          file_id: apiFile.file_id,
-          name: apiFile.name,
-          type: "file",
-          mimeType: getFileMimeType(apiFile.name),
-          parentId: apiFile.folder_id,
-          starred: false,
-          shared: false,
-          createdAt: apiFile.created_date,
-          apiPath: apiFile.path,
-          permission: "edit",
-          isOwner: true,
-        }));
-        allItems = [...allItems, ...userFiles];
-      }
-
-      setFiles(allItems);
-    } catch (error) {
-      console.error('Error fetching data:', error);
-    } finally {
-      setLoading(false);
+    if (foldersRes.data.success) {
+      const folders = foldersRes.data.folders.map(f => ({
+        id: `folder_${f.folder_id}`,
+        folder_id: f.folder_id,
+        name: f.name,
+        type: "folder",
+        parentId: f.parent_id,
+        starred: false,
+        shared: false,
+        createdAt: f.created_date,
+        isOwner: true,
+        permission: "edit",
+      }));
+      allItems = [...allItems, ...folders];
     }
-  };
+
+    if (filesRes.data.success) {
+      const userFiles = filesRes.data.files.map(apiFile => ({
+        id: `file_${apiFile.file_id}`,
+        file_id: apiFile.file_id,
+        name: apiFile.name,
+        type: "file",
+        mimeType: getFileMimeType(apiFile.name),
+        parentId: apiFile.folder_id,
+        starred: false,
+        shared: false,
+        createdAt: apiFile.created_date,
+        apiPath: apiFile.path,
+        permission: "edit",
+        isOwner: true,
+      }));
+      allItems = [...allItems, ...userFiles];
+    }
+
+    // ✅ Shared files — isolated try/catch so it never breaks own files
+    // ✅ CORRECT endpoint + correct field mapping matching your backend
+const sharedRes = await DataService.get(`share/shared-with-me/${currentUserId}`);
+if (sharedRes.data.success && sharedRes.data.files?.length > 0) {
+  const sharedFiles = sharedRes.data.files
+    .filter(sf => !allItems.find(a => a.file_id === sf.file_id))
+    .map(sf => ({
+      id: `file_${sf.file_id}`,
+      file_id: sf.file_id,
+      name: sf.name,
+      type: "file",
+      mimeType: getFileMimeType(sf.name),
+      parentId: null,
+      starred: false,
+      shared: true,
+      createdAt: new Date(),
+      apiPath: sf.path,
+      permission: sf.can_edit ? "edit" : "view",  // ✅ backend returns can_edit boolean
+      isOwner: false,
+      sharedBy: sf.shared_by,                      // ✅ backend returns shared_by (user_id)
+      shareId: null,
+    }));
+  allItems = [...allItems, ...sharedFiles];
+}
+
+    setFiles(allItems);
+  } catch (error) {
+    console.error("Error fetching data:", error);
+  } finally {
+    setLoading(false);
+  }
+};
 
   const fetchStarredFiles = async () => {
     try {
@@ -363,56 +386,83 @@ function Home() {
   };
 
   // ================= Navigation =================
-  const openFolder = async (id) => {
-    setCurrentFolderId(id);
-    // Sirf files refresh karo bina loading state ke
-    try {
-      const [foldersRes, filesRes] = await Promise.all([
-        DataService.get(`folder/list/${currentUserId}`),
-        DataService.get(`file/user/${currentUserId}`)
-      ]);
+ const openFolder = async (id) => {
+  setCurrentFolderId(id);
+  try {
+    const [foldersRes, filesRes] = await Promise.all([
+      DataService.get(`folder/list/${currentUserId}`),
+      DataService.get(`file/user/${currentUserId}`),
+    ]);
 
-      let allItems = [];
+    let allItems = [];
 
-      if (foldersRes.data.success) {
-        const folders = foldersRes.data.folders.map(f => ({
-          id: `folder_${f.folder_id}`,
-          folder_id: f.folder_id,
-          name: f.name,
-          type: "folder",
-          parentId: f.parent_id,
-          starred: false,
-          shared: false,
-          createdAt: f.created_date,
-          isOwner: true,
-          permission: "edit"
-        }));
-        allItems = [...allItems, ...folders];
-      }
-
-      if (filesRes.data.success) {
-        const userFiles = filesRes.data.files.map(apiFile => ({
-          id: `file_${apiFile.file_id}`,
-          file_id: apiFile.file_id,
-          name: apiFile.name,
-          type: "file",
-          mimeType: getFileMimeType(apiFile.name),
-          parentId: apiFile.folder_id,
-          starred: false,
-          shared: false,
-          createdAt: apiFile.created_date,
-          apiPath: apiFile.path,
-          permission: "edit",
-          isOwner: true,
-        }));
-        allItems = [...allItems, ...userFiles];
-      }
-
-      setFiles(allItems);
-    } catch (error) {
-      console.error('Error refreshing files:', error);
+    if (foldersRes.data.success) {
+      const folders = foldersRes.data.folders.map(f => ({
+        id: `folder_${f.folder_id}`,
+        folder_id: f.folder_id,
+        name: f.name,
+        type: "folder",
+        parentId: f.parent_id,
+        starred: false,
+        shared: false,
+        createdAt: f.created_date,
+        isOwner: true,
+        permission: "edit",
+      }));
+      allItems = [...allItems, ...folders];
     }
-  };
+
+    if (filesRes.data.success) {
+      const userFiles = filesRes.data.files.map(apiFile => ({
+        id: `file_${apiFile.file_id}`,
+        file_id: apiFile.file_id,
+        name: apiFile.name,
+        type: "file",
+        mimeType: getFileMimeType(apiFile.name),
+        parentId: apiFile.folder_id,
+        starred: false,
+        shared: false,
+        createdAt: apiFile.created_date,
+        apiPath: apiFile.path,
+        permission: "edit",
+        isOwner: true,
+      }));
+      allItems = [...allItems, ...userFiles];
+    }
+
+    // ✅ Same isolated catch here too
+    try {
+      const sharedRes = await DataService.get(`share/received/${currentUserId}`);
+      if (sharedRes.data.success && sharedRes.data.files?.length > 0) {
+        const sharedFiles = sharedRes.data.files
+          .filter(sf => !allItems.find(a => a.file_id === sf.file_id))
+          .map(sf => ({
+            id: `file_${sf.file_id}`,
+            file_id: sf.file_id,
+            name: sf.name,
+            type: "file",
+            mimeType: getFileMimeType(sf.name),
+            parentId: null,
+            starred: false,
+            shared: true,
+            createdAt: sf.created_date,
+            apiPath: sf.path,
+            permission: sf.permission,
+            isOwner: false,
+            sharedBy: sf.shared_by_name,
+            shareId: sf.share_id,
+          }));
+        allItems = [...allItems, ...sharedFiles];
+      }
+    } catch (sharedErr) {
+      console.warn("Could not load shared files:", sharedErr.message);
+    }
+
+    setFiles(allItems);
+  } catch (error) {
+    console.error("Error refreshing files:", error);
+  }
+};
 
   const goBack = () => {
     const parent = files.find((f) => f.folder_id === currentFolderId);
