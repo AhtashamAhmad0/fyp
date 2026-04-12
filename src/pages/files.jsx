@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import {
-  Folder as FolderIcon, MoreVertical, Star, Edit3,
-  Trash2, Download, Loader2, Share2, ArrowLeft, File,
+  Folder as FolderIcon, MoreVertical,
+  Loader2, Share2, ArrowLeft, File,
   FileText, FileImage
 } from "lucide-react";
 import DataService from "../service/axios";
@@ -11,6 +11,7 @@ import NewFolderModal from "../component/modal/newfoldermodal";
 
 export default function Folder() {
   const [items, setItems] = useState([]);
+  const [sharedFolders, setSharedFolders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeMenu, setActiveMenu] = useState(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
@@ -20,13 +21,14 @@ export default function Folder() {
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
 
-  const fileInputRef = useRef(); // add near other state declarations
+  const fileInputRef = useRef();
 
   const user = JSON.parse(localStorage.getItem("user"));
   const currentUserId = user?.user_id;
 
   useEffect(() => {
     fetchUserFolders();
+    fetchSharedFolders();
   }, [currentUserId]);
 
   const fetchUserFolders = async () => {
@@ -34,9 +36,7 @@ export default function Folder() {
     try {
       setLoading(true);
       const response = await DataService.get(`folder/list/${currentUserId}`);
-      if (response.data.success) {
-        setItems(response.data.folders);
-      }
+      if (response.data.success) setItems(response.data.folders);
     } catch (error) {
       console.error("Error fetching folders:", error);
     } finally {
@@ -44,14 +44,42 @@ export default function Folder() {
     }
   };
 
-  // ================= Open Folder =================
+  const fetchSharedFolders = async () => {
+    if (!currentUserId) return;
+    try {
+      const response = await DataService.get(`share-folder/folders-with-me/${currentUserId}`);
+      if (response.data.success && response.data.folders?.length > 0) {
+        const mapped = response.data.folders.map(sf => ({
+          folder_id: sf.folder_id,
+          name: sf.name,
+          path: sf.path,
+          can_view: sf.can_view,
+          can_edit: sf.can_edit,
+          shared_by: sf.shared_by,
+          is_starred: false,
+          isOwner: false,
+          shared: true,
+          permission: sf.can_edit ? "edit" : "view",
+          created_date: new Date(),
+          created_time: "",
+        }));
+        setSharedFolders(mapped);
+      }
+    } catch (error) {
+      console.warn("Could not load shared folders:", error.message);
+    }
+  };
+
+  // ============================================================
+  // openFolder — uses file/folder/{id} to get ALL files in folder
+  // ============================================================
   const openFolder = async (folderId) => {
     setCurrentFolderId(folderId);
     setLoadingFiles(true);
     try {
-      const [foldersRes, filesRes] = await Promise.all([
+      const [foldersRes, folderFilesRes] = await Promise.all([
         DataService.get(`folder/list/${currentUserId}`),
-        DataService.get(`file/user/${currentUserId}`)
+        DataService.get(`file/folder/${folderId}`),  // ← ALL files in folder, any uploader
       ]);
 
       let contents = [];
@@ -75,22 +103,20 @@ export default function Folder() {
         contents = [...contents, ...subFolders];
       }
 
-      if (filesRes.data.success) {
-        const files = filesRes.data.files
-          .filter(f => f.folder_id === folderId)
-          .map(f => ({
-            id: `file_${f.file_id}`,
-            file_id: f.file_id,
-            name: f.name,
-            type: "file",
-            mimeType: getFileMimeType(f.name),
-            folder_id: f.folder_id,
-            starred: false,
-            permission: "edit",
-            isOwner: true,
-            shared: false,
-            createdAt: f.created_date,
-          }));
+      if (folderFilesRes.data.success) {
+        const files = folderFilesRes.data.files.map(f => ({
+          id: `file_${f.file_id}`,
+          file_id: f.file_id,
+          name: f.name,
+          type: "file",
+          mimeType: getFileMimeType(f.name),
+          folder_id: folderId,
+          starred: false,
+          permission: f.uploader_id === parseInt(currentUserId) ? "edit" : "view",
+          isOwner: f.uploader_id === parseInt(currentUserId),
+          shared: false,
+          createdAt: f.created_date,
+        }));
         contents = [...contents, ...files];
       }
 
@@ -107,15 +133,11 @@ export default function Folder() {
     setFolderFiles([]);
   };
 
-  // ================= Helper =================
   const getFileMimeType = (fileName) => {
-    const extension = fileName.split('.').pop()?.toLowerCase();
+    const extension = fileName?.split('.').pop()?.toLowerCase();
     const mimeTypes = {
-      'jpg': 'image/jpeg',
-      'jpeg': 'image/jpeg',
-      'png': 'image/png',
-      'gif': 'image/gif',
-      'pdf': 'application/pdf',
+      'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png',
+      'gif': 'image/gif', 'pdf': 'application/pdf',
       'doc': 'application/msword',
       'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'txt': 'text/plain'
@@ -130,19 +152,16 @@ export default function Folder() {
     return <File className="text-gray-500" size={22} />;
   };
 
-  // ================= Actions =================
+  // ============================================================
+  // Actions
+  // ============================================================
   const toggleStar = async (folder) => {
     try {
       const endpoint = 'star/folder';
       if (folder.is_starred || folder.starred) {
-        await DataService.delete(endpoint, {
-          data: { user_id: currentUserId, folder_id: folder.folder_id }
-        });
+        await DataService.delete(endpoint, { data: { user_id: currentUserId, folder_id: folder.folder_id } });
       } else {
-        await DataService.post(endpoint, {
-          user_id: currentUserId,
-          folder_id: folder.folder_id
-        });
+        await DataService.post(endpoint, { user_id: currentUserId, folder_id: folder.folder_id });
       }
       setItems(prev => prev.map(f =>
         f.folder_id === folder.folder_id ? { ...f, is_starred: !f.is_starred } : f
@@ -150,7 +169,7 @@ export default function Folder() {
       setFolderFiles(prev => prev.map(f =>
         f.folder_id === folder.folder_id ? { ...f, starred: !f.starred } : f
       ));
-    } catch (error) {
+    } catch {
       alert("Star update failed");
     }
     setActiveMenu(null);
@@ -158,56 +177,35 @@ export default function Folder() {
 
   const handleDownload = async (folder) => {
     try {
-      const folderContents = folderFiles.filter(
-        (f) => f.folder_id === folder.folder_id && f.type === "file"
-      );
-
-      if (folderContents.length === 0) {
-        alert("This folder is empty or contains no downloadable files.");
-        return;
-      }
-
+      const folderContents = folderFiles.filter(f => f.folder_id === folder.folder_id && f.type === "file");
+      if (folderContents.length === 0) { alert("This folder is empty."); return; }
       const JSZip = (await import("jszip")).default;
       const zip = new JSZip();
-
       for (const f of folderContents) {
         try {
-          const res = await DataService.get(`files/download/${f.file_id}`, {
-            responseType: "blob",
-          });
+          const res = await DataService.get(`files/download/${f.file_id}`, { responseType: "blob" });
           zip.file(f.name, res.data);
-        } catch (err) {
-          console.error(`Failed to fetch file: ${f.name}`, err);
-        }
+        } catch (err) { console.error(`Failed: ${f.name}`, err); }
       }
-
       const zipBlob = await zip.generateAsync({ type: "blob" });
       const url = window.URL.createObjectURL(zipBlob);
       const a = document.createElement("a");
-      a.href = url;
-      a.download = `${folder.name}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
-    } catch (e) {
-      alert("Download failed");
-    }
+      a.href = url; a.download = `${folder.name}.zip`;
+      document.body.appendChild(a); a.click();
+      window.URL.revokeObjectURL(url); document.body.removeChild(a);
+    } catch { alert("Download failed"); }
     setActiveMenu(null);
   };
 
   const handleDelete = async (folder) => {
-    if (window.confirm(`Delete "${folder.name}"?`)) {
-      try {
-        const response = await DataService.delete(`folder/delete/${folder.folder_id}`);
-        if (response.data.success) {
-          setItems(prev => prev.filter(f => f.folder_id !== folder.folder_id));
-          setFolderFiles(prev => prev.filter(f => f.folder_id !== folder.folder_id));
-        }
-      } catch (e) {
-        alert("Delete failed");
+    if (!window.confirm(`Delete "${folder.name}"?`)) return;
+    try {
+      const response = await DataService.delete(`folder/delete/${folder.folder_id}`);
+      if (response.data.success) {
+        setItems(prev => prev.filter(f => f.folder_id !== folder.folder_id));
+        setFolderFiles(prev => prev.filter(f => f.folder_id !== folder.folder_id));
       }
-    }
+    } catch { alert("Delete failed"); }
     setActiveMenu(null);
   };
 
@@ -215,154 +213,105 @@ export default function Folder() {
     const newName = prompt("Enter new name:", folder.name);
     if (!newName || newName === folder.name) return;
     try {
-      const response = await DataService.put('folder/rename', {
-        folder_id: folder.folder_id,
-        new_name: newName
-      });
+      const response = await DataService.put('folder/rename', { folder_id: folder.folder_id, new_name: newName });
       if (response.data.success) {
-        setItems(prev => prev.map(f =>
-          f.folder_id === folder.folder_id ? { ...f, name: newName } : f
-        ));
-        setFolderFiles(prev => prev.map(f =>
-          f.folder_id === folder.folder_id ? { ...f, name: newName } : f
-        ));
+        setItems(prev => prev.map(f => f.folder_id === folder.folder_id ? { ...f, name: newName } : f));
+        setSharedFolders(prev => prev.map(f => f.folder_id === folder.folder_id ? { ...f, name: newName } : f));
+        setFolderFiles(prev => prev.map(f => f.folder_id === folder.folder_id ? { ...f, name: newName } : f));
       }
-    } catch (e) {
-      alert("Rename failed");
-    }
+    } catch { alert("Rename failed"); }
     setActiveMenu(null);
   };
+
+  // ============================================================
+  // handleFileUpload — re-fetches folder after upload so ALL users' files show
+  // ============================================================
   const handleFileUpload = async (e) => {
     const selectedFiles = Array.from(e.target.files);
-
     for (const file of selectedFiles) {
       try {
         const formData = new FormData();
         formData.append('file', file);
         formData.append('uploader_id', currentUserId);
-
-        if (currentFolderId) {
-          formData.append('folder_id', currentFolderId);
-        }
-
-        const response = await DataService.post('file/upload', formData, {
+        if (currentFolderId) formData.append('folder_id', currentFolderId);
+        await DataService.post('file/upload', formData, {
           headers: { 'Content-Type': 'multipart/form-data' },
         });
-
-        if (response.data.success) {
-          const newFile = {
-            id: `file_${response.data.file_id}`,
-            file_id: response.data.file_id,
-            name: file.name,
-            type: "file",
-            mimeType: file.type || getFileMimeType(file.name),
-            folder_id: currentFolderId,
-            starred: false,
-            permission: "edit",
-            isOwner: true,
-            shared: false,
-            createdAt: new Date(),
-            apiPath: response.data.path,
-          };
-          setFolderFiles(prev => [...prev, newFile]);
-        }
       } catch (error) {
         console.error('Error uploading file:', error);
         alert(`Failed to upload ${file.name}`);
       }
     }
+
+    // ── KEY FIX: re-fetch folder so shared users' uploads also appear
+    if (currentFolderId) {
+      await openFolder(currentFolderId);
+    }
+
     e.target.value = "";
   };
+
   const handleCreateFolder = async (folderName) => {
     try {
-      const folderData = {
-        name: folderName,
-        owner_id: currentUserId,
-        parent_id: currentFolderId ?? null
-      };
-
-      const response = await DataService.post('folder/create', folderData);
-
+      const response = await DataService.post('folder/create', {
+        name: folderName, owner_id: currentUserId, parent_id: currentFolderId ?? null
+      });
       if (response.data.success) {
         const newFolder = {
-          folder_id: response.data.folder_id,
-          name: folderName,
-          type: "folder",
-          is_starred: false,
-          created_date: new Date(),
-          created_time: new Date().toLocaleTimeString(),
+          folder_id: response.data.folder_id, name: folderName,
+          type: "folder", is_starred: false,
+          created_date: new Date(), created_time: new Date().toLocaleTimeString(),
         };
-
-        // Root mein ho tu items mein add karo, folder open ho tu folderFiles mein
         if (currentFolderId === null) {
           setItems(prev => [...prev, newFolder]);
         } else {
           setFolderFiles(prev => [...prev, {
             id: `folder_${response.data.folder_id}`,
             folder_id: response.data.folder_id,
-            name: folderName,
-            type: "folder",
-            starred: false,
-            permission: "edit",
-            isOwner: true,
-            shared: false,
-            createdAt: new Date(),
+            name: folderName, type: "folder",
+            starred: false, permission: "edit", isOwner: true, shared: false, createdAt: new Date(),
           }]);
         }
         setModalOpen(false);
       }
-    } catch (error) {
-      alert('Failed to create folder');
-    }
+    } catch { alert('Failed to create folder'); }
   };
+
+  const allRootFolders = [
+    ...items,
+    ...sharedFolders.filter(sf => !items.find(i => i.folder_id === sf.folder_id)),
+  ];
+
   return (
     <div className="p-6 min-h-screen bg-green-50 relative">
       <div className="flex justify-between items-center mb-4">
         <h1 className="text-2xl font-bold text-gray-800">My Folders</h1>
-        <input
-          type="file"
-          multiple
-          ref={fileInputRef}
-          onChange={handleFileUpload}
-          className="hidden"
-        />
-        <button
-          onClick={() => setModalOpen(true)}
-          className="border border-green-800 text-green-800 px-4 py-2 rounded-lg hover:bg-green-50"
-        >
+        <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
+        <button onClick={() => setModalOpen(true)}
+          className="border border-green-800 text-green-800 px-4 py-2 rounded-lg hover:bg-green-50">
           New Folder
         </button>
       </div>
-      {/* Back Button */}
+
       {currentFolderId !== null && (
-        <button
-          onClick={goBack}
-          className="flex items-center gap-2 text-green-700 font-semibold mb-4"
-        >
+        <button onClick={goBack} className="flex items-center gap-2 text-green-700 font-semibold mb-4">
           <ArrowLeft size={18} /> Back
         </button>
       )}
 
-      {/* ===== FOLDER OPEN: Show Contents ===== */}
+      {/* FOLDER OPEN */}
       {currentFolderId !== null && (
         <div className="mb-6">
-
-          {/* Share Folder Button — Home.jsx ki tarah */}
           <div className="flex justify-end mb-4 gap-3">
-            {/* NEW: Upload File button */}
-            <button
-              onClick={() => fileInputRef.current.click()}
-              className="bg-green-800 hover:bg-green-700 text-white px-4 py-2 rounded-lg"
-            >
+            <button onClick={() => fileInputRef.current.click()}
+              className="bg-green-800 hover:bg-green-700 text-white px-4 py-2 rounded-lg">
               Upload File
             </button>
             <button
               onClick={() => {
-                const currentFolder = items.find(
-                  (f) => f.folder_id === currentFolderId
-                );
+                const currentFolder = allRootFolders.find(f => f.folder_id === currentFolderId);
                 if (currentFolder) {
-                  setSelectedFolder({ ...currentFolder, starred: currentFolder.is_starred });
+                  setSelectedFolder({ ...currentFolder, type: "folder", starred: currentFolder.is_starred });
                   setShareModalOpen(true);
                 } else {
                   alert("You don't have permission to share this folder");
@@ -370,8 +319,7 @@ export default function Folder() {
               }}
               className="flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg"
             >
-              <Share2 size={18} />
-              Share Folder
+              <Share2 size={18} /> Share Folder
             </button>
           </div>
 
@@ -387,22 +335,18 @@ export default function Folder() {
                 const hasViewPermission = file.permission === "view" || hasEditPermission;
 
                 return (
-                  <div
-                    key={file.id}
-                    className="flex items-center justify-between px-6 py-4 border-b hover:bg-green-50 relative"
-                  >
-                    {/* Name + Icon */}
-                    <div
-                      className="flex items-center gap-3 flex-1 cursor-pointer"
-                      onClick={() =>
-                        file.type === "folder" ? openFolder(file.folder_id) : null
-                      }
-                    >
+                  <div key={file.id} className="flex items-center justify-between px-6 py-4 border-b hover:bg-green-50 relative">
+                    <div className="flex items-center gap-3 flex-1 cursor-pointer"
+                      onClick={() => file.type === "folder" ? openFolder(file.folder_id) : null}>
                       {getFileIcon(file)}
-                      <span className="font-medium text-gray-800">{file.name}</span>
+                      <div>
+                        <span className="font-medium text-gray-800">{file.name}</span>
+                        {!file.isOwner && (
+                          <p className="text-xs text-gray-400">Uploaded by another user</p>
+                        )}
+                      </div>
                     </div>
 
-                    {/* Date & Time — Home.jsx ki tarah */}
                     <div className="hidden md:flex flex-col text-right mr-8 w-32">
                       <span className="text-sm text-gray-600">
                         {file.createdAt ? new Date(file.createdAt).toLocaleDateString() : ""}
@@ -412,19 +356,12 @@ export default function Folder() {
                       </span>
                     </div>
 
-                    {/* 3-dot Menu */}
                     <div className="relative">
                       <button
-                        onClick={() =>
-                          setActiveMenu(
-                            isMenuOpen ? null : (file.file_id || file.folder_id)
-                          )
-                        }
-                        className="p-2 hover:bg-green-100 rounded-full text-gray-500"
-                      >
+                        onClick={() => setActiveMenu(isMenuOpen ? null : (file.file_id || file.folder_id))}
+                        className="p-2 hover:bg-green-100 rounded-full text-gray-500">
                         <MoreVertical size={18} />
                       </button>
-
                       {isMenuOpen && (
                         <FileActionMenu
                           file={file}
@@ -432,11 +369,7 @@ export default function Folder() {
                           hasViewPermission={hasViewPermission}
                           onStar={toggleStar}
                           onDownload={handleDownload}
-                          onShare={(f) => {
-                            setSelectedFolder(f);
-                            setShareModalOpen(true);
-                            setActiveMenu(null);
-                          }}
+                          onShare={(f) => { setSelectedFolder({ ...f, type: "folder" }); setShareModalOpen(true); setActiveMenu(null); }}
                           onRename={handleRename}
                           onDelete={handleDelete}
                         />
@@ -446,70 +379,58 @@ export default function Folder() {
                 );
               })
             ) : (
-              <div className="p-6 text-center text-gray-500">
-                This folder is empty.
-              </div>
+              <div className="p-6 text-center text-gray-500">This folder is empty.</div>
             )}
           </div>
         </div>
       )}
 
-      {/* ===== ROOT: Show All Folders ===== */}
+      {/* ROOT: own + shared folders */}
       {currentFolderId === null && (
         <div className="bg-white rounded-xl shadow">
           {loading ? (
             <div className="p-10 flex justify-center items-center gap-2 text-green-700">
               <Loader2 className="animate-spin" /> Loading folders...
             </div>
-          ) : items.length > 0 ? (
-            items.map((item) => {
-              const dateStr = new Date(item.created_date).toLocaleDateString();
+          ) : allRootFolders.length > 0 ? (
+            allRootFolders.map((item) => {
+              const dateStr = item.created_date ? new Date(item.created_date).toLocaleDateString() : "";
               const timeStr = item.created_time || "";
               const isMenuOpen = activeMenu === item.folder_id;
+              const isShared = item.shared === true && item.isOwner === false;
 
               return (
-                <div
-                  key={item.folder_id}
-                  className="flex items-center justify-between px-6 py-4 border-b hover:bg-green-50 relative"
-                >
-                  {/* Name + Icon */}
-                  <div
-                    className="flex items-center gap-3 flex-1 cursor-pointer"
-                    onClick={() => openFolder(item.folder_id)}
-                  >
+                <div key={item.folder_id} className="flex items-center justify-between px-6 py-4 border-b hover:bg-green-50 relative">
+                  <div className="flex items-center gap-3 flex-1 cursor-pointer" onClick={() => openFolder(item.folder_id)}>
                     <FolderIcon className="text-green-600" size={22} />
-                    <span className="font-medium text-gray-800">{item.name}</span>
+                    <div>
+                      <span className="font-medium text-gray-800">{item.name}</span>
+                      {isShared && (
+                        <p className="text-xs text-gray-500">
+                          Shared by {item.shared_by} • {item.can_edit ? "Can Edit" : "Can View"}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Date & Time */}
                   <div className="hidden md:flex flex-col text-right mr-8 w-32">
                     <span className="text-sm text-gray-600">{dateStr}</span>
                     <span className="text-xs text-gray-400">{timeStr}</span>
                   </div>
 
-                  {/* 3-dot Menu */}
                   <div className="relative">
-                    <button
-                      onClick={() =>
-                        setActiveMenu(isMenuOpen ? null : item.folder_id)
-                      }
-                      className="p-2 hover:bg-green-100 rounded-full text-gray-500"
-                    >
+                    <button onClick={() => setActiveMenu(isMenuOpen ? null : item.folder_id)}
+                      className="p-2 hover:bg-green-100 rounded-full text-gray-500">
                       <MoreVertical size={18} />
                     </button>
-
                     {isMenuOpen && (
                       <FileActionMenu
-                        file={{ ...item, starred: item.is_starred }}
-                        hasEditPermission={true}
+                        file={{ ...item, type: "folder", starred: item.is_starred }}
+                        hasEditPermission={item.isOwner !== false || item.can_edit}
                         hasViewPermission={true}
                         onStar={toggleStar}
                         onDownload={handleDownload}
-                        onShare={(folder) => {
-                          setSelectedFolder(folder);
-                          setShareModalOpen(true);
-                          setActiveMenu(null);
-                        }}
+                        onShare={(folder) => { setSelectedFolder({ ...folder, type: "folder" }); setShareModalOpen(true); setActiveMenu(null); }}
                         onRename={handleRename}
                         onDelete={handleDelete}
                       />
@@ -524,13 +445,8 @@ export default function Folder() {
         </div>
       )}
 
-      <NewFolderModal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        onCreate={handleCreateFolder}
-      />
+      <NewFolderModal isOpen={modalOpen} onClose={() => setModalOpen(false)} onCreate={handleCreateFolder} />
 
-      {/* Share Modal */}
       {shareModalOpen && (
         <div className="fixed inset-0 z-[999] flex items-center justify-center bg-black/50">
           <ShareModal

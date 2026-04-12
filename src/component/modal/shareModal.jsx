@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { X, Share2, Eye, Edit3, Check } from "lucide-react";
+import { X, Share2, Eye, Edit3, Check, Folder } from "lucide-react";
 import DataService from "../../service/axios";
 
 function ShareModal({ isOpen, onClose, onSend, file }) {
@@ -14,14 +14,12 @@ function ShareModal({ isOpen, onClose, onSend, file }) {
 
   if (!isOpen) return null;
 
+  // Detect whether we're sharing a folder or a file
+  const isFolder = file?.type === "folder";
+
   const handleSend = async () => {
     if (!email.trim()) {
       setError("Please enter an email or username");
-      return;
-    }
-
-    if (file?.type !== "file") {
-      setError("Only files can be shared.");
       return;
     }
 
@@ -29,7 +27,7 @@ function ShareModal({ isOpen, onClose, onSend, file }) {
       setLoading(true);
       setError("");
 
-      // ✅ STEP 1: Find recipient user_id by email
+      // STEP 1: Find recipient user_id by email
       let recipientId = null;
       try {
         const userRes = await DataService.get(
@@ -48,18 +46,34 @@ function ShareModal({ isOpen, onClose, onSend, file }) {
         return;
       }
 
-      // ✅ STEP 2: Share the file using user_id + exact model your backend expects
-      const payload = {
-        file_id: file.file_id,
-        shared_by: currentUserId,   // sender
-        shared_to: recipientId,     // recipient (user_id from step 1)
-        can_view: true,             // always true
-        can_edit: permission === "edit",
-      };
+      // STEP 2: Share — different endpoint for file vs folder
+      let response;
 
-      console.log("Share payload:", payload);
+      if (isFolder) {
+        // Folder share → POST api/share-folder/folder
+        const payload = {
+          folder_id: file.folder_id,
+          shared_by: parseInt(currentUserId),
+          shared_to: recipientId,
+          can_view: true,
+          can_edit: permission === "edit",
+        };
 
-      const response = await DataService.post("share/share-user", payload);
+        console.log("Folder share payload:", payload);
+        response = await DataService.post("share-folder/folder", payload);
+      } else {
+        // File share → POST api/share/share-user
+        const payload = {
+          file_id: file.file_id,
+          shared_by: parseInt(currentUserId),
+          shared_to: recipientId,
+          can_view: true,
+          can_edit: permission === "edit",
+        };
+
+        console.log("File share payload:", payload);
+        response = await DataService.post("share/share-user", payload);
+      }
 
       if (response.data.success) {
         setSuccess(true);
@@ -72,13 +86,13 @@ function ShareModal({ isOpen, onClose, onSend, file }) {
           onClose();
         }, 1200);
       } else {
-        setError(response.data.message || "Failed to share file");
+        setError(response.data.message || `Failed to share ${isFolder ? "folder" : "file"}`);
       }
     } catch (err) {
       console.error("Share error:", err);
 
       if (err?.response?.status === 409) {
-        setError("File already shared with this user.");
+        setError(`${isFolder ? "Folder" : "File"} already shared with this user.`);
       } else {
         setError(
           err?.response?.data?.message || "Failed to share. Please try again."
@@ -104,8 +118,10 @@ function ShareModal({ isOpen, onClose, onSend, file }) {
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-green-700 text-white">
           <div className="flex items-center gap-2">
-            <Share2 size={20} />
-            <h2 className="text-lg font-bold">Share File</h2>
+            {isFolder ? <Folder size={20} /> : <Share2 size={20} />}
+            <h2 className="text-lg font-bold">
+              Share {isFolder ? "Folder" : "File"}
+            </h2>
           </div>
           <button
             onClick={handleClose}
@@ -115,10 +131,13 @@ function ShareModal({ isOpen, onClose, onSend, file }) {
           </button>
         </div>
 
-        {/* File Name Badge */}
+        {/* File / Folder Name Badge */}
         <div className="px-6 pt-4">
           <div className="bg-green-50 border border-green-200 rounded-lg px-4 py-2 flex items-center gap-2">
-            <Share2 size={16} className="text-green-600 shrink-0" />
+            {isFolder
+              ? <Folder size={16} className="text-green-600 shrink-0" />
+              : <Share2 size={16} className="text-green-600 shrink-0" />
+            }
             <span className="text-sm font-medium text-green-800 truncate">
               {file?.name}
             </span>
@@ -207,7 +226,7 @@ function ShareModal({ isOpen, onClose, onSend, file }) {
           {success && (
             <div className="bg-green-50 border border-green-200 text-green-700 text-sm px-4 py-2 rounded-lg flex items-center gap-2">
               <Check size={16} />
-              File shared successfully!
+              {isFolder ? "Folder" : "File"} shared successfully!
             </div>
           )}
         </div>
@@ -240,8 +259,8 @@ function ShareModal({ isOpen, onClose, onSend, file }) {
               </>
             ) : (
               <>
-                <Share2 size={16} />
-                Share
+                {isFolder ? <Folder size={16} /> : <Share2 size={16} />}
+                Share {isFolder ? "Folder" : "File"}
               </>
             )}
           </button>
