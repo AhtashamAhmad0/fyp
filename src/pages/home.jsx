@@ -1,18 +1,10 @@
 import { useRef, useState, useEffect } from "react";
-
 import NewFolderModal from "../component/modal/newfoldermodal";
 import FileActionMenu from "../component/modal/fileActionMenu";
 import ShareModal from "../component/modal/shareModal";
-
+import FolderMembersModal from "../component/modal/folderMembersModal";
 import {
-  Folder,
-  FileText,
-  Share2,
-  FileImage,
-  File,
-  X,
-  ArrowLeft,
-  MoreVertical,
+  Folder, FileText, Share2, FileImage, File, X, ArrowLeft, MoreVertical,
 } from "lucide-react";
 import DataService from "../service/axios";
 
@@ -28,6 +20,9 @@ function Home() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [starredFileIds, setStarredFileIds] = useState([]);
+  const [folderMembers, setFolderMembers] = useState({});
+  const [membersModalOpen, setMembersModalOpen] = useState(false);
+  const [selectedMembersFolder, setSelectedMembersFolder] = useState(null);
 
   const user = JSON.parse(localStorage.getItem("user"));
   const currentUserId = user?.user_id;
@@ -47,7 +42,28 @@ function Home() {
   }, [currentUserId]);
 
   // ============================================================
-  // fetchFiles — root level: own folders + own files + shared files + shared folders
+  // Avatar helpers
+  // ============================================================
+  const getAvatarColor = (name = "") => {
+    const colors = ["bg-red-500", "bg-orange-500", "bg-purple-500", "bg-blue-500", "bg-green-500"];
+    return colors[name.charCodeAt(0) % colors.length];
+  };
+
+  const getInitials = (name = "") =>
+    name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
+
+  const fetchFolderMembers = async (folderId) => {
+    if (folderMembers[folderId]) return;
+    try {
+      const res = await DataService.get(`share-folder/members/${folderId}`);
+      if (res.data.success) {
+        setFolderMembers(prev => ({ ...prev, [folderId]: res.data.members }));
+      }
+    } catch (e) { /* silently fail */ }
+  };
+
+  // ============================================================
+  // fetchFiles
   // ============================================================
   const fetchFiles = async () => {
     try {
@@ -74,6 +90,8 @@ function Home() {
           permission: "edit",
         }));
         allItems = [...allItems, ...folders];
+        // fetch members for own folders
+        folders.forEach(f => fetchFolderMembers(f.folder_id));
       }
 
       if (filesRes.data.success) {
@@ -142,6 +160,8 @@ function Home() {
               sharedBy: sf.shared_by,
             }));
           allItems = [...allItems, ...sharedFolders];
+          // ✅ ADD THIS LINE — fetch members for shared folders too
+          sharedFolders.forEach(f => fetchFolderMembers(f.folder_id));
         }
       } catch (e) {
         console.warn("Could not load shared folders:", e.message);
@@ -161,10 +181,7 @@ function Home() {
       if (response.data.success) {
         const starredIds = response.data.files.map(f => f.file_id);
         setStarredFileIds(starredIds);
-        setFiles(prev => prev.map(file => ({
-          ...file,
-          starred: starredIds.includes(file.file_id)
-        })));
+        setFiles(prev => prev.map(file => ({ ...file, starred: starredIds.includes(file.file_id) })));
       }
     } catch (error) {
       console.error('Error fetching starred files:', error);
@@ -196,10 +213,22 @@ function Home() {
     const extension = fileName?.split('.').pop()?.toLowerCase();
     const mimeTypes = {
       'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png',
-      'gif': 'image/gif', 'pdf': 'application/pdf',
+      'gif': 'image/gif', 'webp': 'image/webp', 'svg': 'image/svg+xml',
+      'bmp': 'image/bmp', 'ico': 'image/x-icon',
+      'pdf': 'application/pdf',
+      'txt': 'text/plain', 'csv': 'text/csv', 'html': 'text/html',
+      'htm': 'text/html', 'xml': 'text/xml', 'json': 'application/json',
+      'md': 'text/markdown',
       'doc': 'application/msword',
       'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'txt': 'text/plain'
+      'xls': 'application/vnd.ms-excel',
+      'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'ppt': 'application/vnd.ms-powerpoint',
+      'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'mp4': 'video/mp4', 'webm': 'video/webm', 'ogg': 'video/ogg',
+      'mov': 'video/quicktime', 'avi': 'video/x-msvideo',
+      'mp3': 'audio/mpeg', 'wav': 'audio/wav', 'aac': 'audio/aac',
+      'zip': 'application/zip', 'rar': 'application/x-rar-compressed',
     };
     return mimeTypes[extension] || 'application/octet-stream';
   };
@@ -214,35 +243,27 @@ function Home() {
   const handleFileUpload = async (e) => {
     const selectedFiles = Array.from(e.target.files);
     setLoading(true);
-
     for (const file of selectedFiles) {
       try {
         const formData = new FormData();
         formData.append('file', file);
         formData.append('uploader_id', currentUserId);
-
         if (currentFolderId) {
           const rawFolderId = currentFolderId.toString().replace("folder_", "");
           formData.append('folder_id', rawFolderId);
         }
-
         await DataService.post('file/upload', formData, {
           headers: { 'Content-Type': 'multipart/form-data' },
         });
       } catch (error) {
-        console.error('Error uploading file:', error);
         alert(`Failed to upload ${file.name}`);
       }
     }
-
-    // ── KEY FIX 1: After upload, re-fetch the whole folder from server
-    // so ALL files (uploaded by any user) are shown fresh
     if (currentFolderId) {
       await openFolder(currentFolderId);
     } else {
       await fetchFiles();
     }
-
     setLoading(false);
     e.target.value = "";
   };
@@ -296,15 +317,14 @@ function Home() {
   };
 
   // ============================================================
-  // openFolder — KEY FIX 2: calls file/folder/{id} to get ALL files
-  // in the folder regardless of who uploaded them
+  // openFolder — also fetches members for sub-folders
   // ============================================================
   const openFolder = async (id) => {
     setCurrentFolderId(id);
     try {
       const [foldersRes, folderFilesRes] = await Promise.all([
         DataService.get(`folder/list/${currentUserId}`),
-        DataService.get(`file/folder/${id}`),   // ← returns ALL files in folder by any uploader
+        DataService.get(`file/folder/${id}`),
       ]);
 
       let allItems = [];
@@ -325,9 +345,10 @@ function Home() {
             permission: "edit",
           }));
         allItems = [...allItems, ...subFolders];
+        // ✅ fetch members for sub-folders inside open folder
+        subFolders.forEach(f => fetchFolderMembers(f.folder_id));
       }
 
-      // file/folder/{id} returns all files inside this folder (all uploaders)
       if (folderFilesRes.data.success) {
         const folderFiles = folderFilesRes.data.files.map(apiFile => ({
           id: `file_${apiFile.file_id}`,
@@ -340,14 +361,12 @@ function Home() {
           shared: false,
           createdAt: apiFile.created_date,
           apiPath: apiFile.path,
-          // owner if they uploaded it; otherwise view permission
           permission: apiFile.uploader_id === parseInt(currentUserId) ? "edit" : "view",
           isOwner: apiFile.uploader_id === parseInt(currentUserId),
         }));
         allItems = [...allItems, ...folderFiles];
       }
 
-      // Replace only children of this folder; keep root-level items intact
       setFiles(prev => {
         const rootItems = prev.filter(f => f.parentId !== id && f.parentId !== `folder_${id}`);
         return [...rootItems, ...allItems];
@@ -370,22 +389,15 @@ function Home() {
     try {
       setLoading(true);
       const response = await DataService.post('folder/create', {
-        name: folderName,
-        owner_id: currentUserId,
-        parent_id: currentFolderId
+        name: folderName, owner_id: currentUserId, parent_id: currentFolderId
       });
       if (response.data.success) {
         const newFolder = {
           id: response.data.folder_id,
           folder_id: response.data.folder_id,
-          name: folderName,
-          type: "folder",
-          parentId: currentFolderId,
-          starred: false,
-          shared: false,
-          createdAt: new Date(),
-          permission: "edit",
-          isOwner: true,
+          name: folderName, type: "folder",
+          parentId: currentFolderId, starred: false, shared: false,
+          createdAt: new Date(), permission: "edit", isOwner: true,
         };
         setFiles((prev) => [...prev, newFolder]);
         setModalOpen(false);
@@ -403,12 +415,7 @@ function Home() {
   const handleOpenFile = async (file) => {
     setActiveFile(file);
     setPreviewUrl(null);
-
-    if (file.file) {
-      setPreviewUrl(URL.createObjectURL(file.file));
-      return;
-    }
-
+    if (file.file) { setPreviewUrl(URL.createObjectURL(file.file)); return; }
     if (file.file_id) {
       try {
         const response = await DataService.get(`files/download/${file.file_id}`, { responseType: 'blob' });
@@ -428,9 +435,7 @@ function Home() {
     try {
       const isStarred = file.starred;
       if (file.type === "folder") {
-        await DataService.post('folder/star/toggle', {
-          folder_id: file.folder_id, user_id: parseInt(currentUserId)
-        });
+        await DataService.post('folder/star/toggle', { folder_id: file.folder_id, user_id: parseInt(currentUserId) });
       } else {
         if (isStarred) {
           await DataService.delete('star/file', { data: { user_id: parseInt(currentUserId), file_id: file.file_id } });
@@ -439,9 +444,7 @@ function Home() {
         }
       }
       setFiles(prev => prev.map(f => f.id === file.id ? { ...f, starred: !isStarred } : f));
-    } catch {
-      alert('Failed to update star status');
-    }
+    } catch { alert('Failed to update star status'); }
     setActiveMenu({ id: null, section: null });
   };
 
@@ -463,9 +466,7 @@ function Home() {
       if (response.data.success) {
         setFiles(prev => prev.map(f => f.id === file.id ? { ...f, name: newName } : f));
       }
-    } catch {
-      alert("Rename failed");
-    }
+    } catch { alert("Rename failed"); }
     setActiveMenu({ id: null, section: null });
   };
 
@@ -479,14 +480,9 @@ function Home() {
       } else {
         response = await DataService.delete(`files/delete/${file.file_id}?user_id=${currentUserId}`);
       }
-      if (response.data.success) {
-        setFiles((prev) => prev.filter((f) => f.id !== file.id));
-      }
-    } catch {
-      alert('Failed to delete from server');
-    } finally {
-      setLoading(false);
-    }
+      if (response.data.success) setFiles((prev) => prev.filter((f) => f.id !== file.id));
+    } catch { alert('Failed to delete from server'); }
+    finally { setLoading(false); }
     setActiveMenu({ id: null, section: null });
   };
 
@@ -518,12 +514,8 @@ function Home() {
       a.href = url; a.download = file.name;
       document.body.appendChild(a); a.click();
       window.URL.revokeObjectURL(url); document.body.removeChild(a);
-    } catch {
-      alert('Failed to download item');
-    } finally {
-      setLoading(false);
-      setActiveMenu({ id: null, section: null });
-    }
+    } catch { alert('Failed to download item'); }
+    finally { setLoading(false); setActiveMenu({ id: null, section: null }); }
   };
 
   // ============================================================
@@ -546,7 +538,7 @@ function Home() {
     .filter((f) => f.name.toLowerCase().includes(searchTerm.toLowerCase()));
 
   // ============================================================
-  // Icons & Row
+  // Icons
   // ============================================================
   const getFileIcon = (file) => {
     if (file.type === "folder") return <Folder className="text-green-600" size={22} />;
@@ -555,6 +547,47 @@ function Home() {
     return <File className="text-gray-500" size={22} />;
   };
 
+  // ============================================================
+  // AvatarStack — reusable inside FileRow
+  // ============================================================
+  const AvatarStack = ({ folderId }) => {
+    const members = folderMembers[folderId] || [];
+    if (members.length === 0) return null;
+
+    return (
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          const folder = files.find(f => f.folder_id === folderId);
+          setSelectedMembersFolder(folder);
+          setMembersModalOpen(true);
+        }}
+        className="flex items-center hover:opacity-80 transition mr-6"
+        title="View shared members"
+      >
+        <div className="flex -space-x-2">
+          {members.slice(0, 3).map((member, idx) => (
+            <div
+              key={idx}
+              className={`w-7 h-7 rounded-full ${getAvatarColor(member.name)} text-white text-xs font-bold flex items-center justify-center ring-2 ring-white`}
+              title={member.name}
+            >
+              {getInitials(member.name)}
+            </div>
+          ))}
+          {members.length > 3 && (
+            <div className="w-7 h-7 rounded-full bg-gray-400 text-white text-xs font-bold flex items-center justify-center ring-2 ring-white">
+              +{members.length - 3}
+            </div>
+          )}
+        </div>
+      </button>
+    );
+  };
+
+  // ============================================================
+  // FileRow
+  // ============================================================
   const FileRow = ({ file, section }) => {
     const isOpen = activeMenu.id === file.id && activeMenu.section === section;
     const hasEditPermission = file.permission === "edit" || file.isOwner;
@@ -562,6 +595,8 @@ function Home() {
 
     return (
       <div className="flex items-center justify-between px-6 py-4 border-b hover:bg-green-50 relative">
+
+        {/* Name + Icon */}
         <div
           className="flex items-center gap-3 cursor-pointer flex-1"
           onClick={() => file.type === "folder" ? openFolder(file.folder_id) : handleOpenFile(file)}
@@ -577,6 +612,12 @@ function Home() {
           </div>
         </div>
 
+        {/* ✅ Avatar Stack — only for folders, only when folder is open (parentId === currentFolderId) or at root */}
+        {file.type === "folder" && (
+          <AvatarStack folderId={file.folder_id} />
+        )}
+
+        {/* Date */}
         <div className="hidden md:flex flex-col text-right mr-8 w-32 shrink-0">
           <span className="text-sm text-gray-600">
             {file.createdAt ? new Date(file.createdAt).toLocaleDateString() : ""}
@@ -586,6 +627,7 @@ function Home() {
           </span>
         </div>
 
+        {/* 3-dot Menu */}
         <div className="relative">
           <button
             onClick={() => setActiveMenu(isOpen ? { id: null, section: null } : { id: file.id, section })}
@@ -639,7 +681,7 @@ function Home() {
         </div>
       </header>
 
-      <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
+      <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className="hidden" accept="*/*" />
       <input type="file" ref={folderInputRef} onChange={handleFolderUpload} className="hidden" webkitdirectory="" directory="" multiple />
       <input type="file" multiple ref={folderFileInputRef} onChange={handleFileUpload} className="hidden" />
 
@@ -726,22 +768,34 @@ function Home() {
             </div>
             <div className="flex-1 bg-gray-100 overflow-auto p-4">
               {previewUrl ? (
-                activeFile.mimeType?.includes("image") ? (
+                activeFile.mimeType?.startsWith("image/") ? (
                   <img src={previewUrl} className="max-w-full h-auto mx-auto" alt={activeFile.name} />
-                ) : activeFile.mimeType?.includes("pdf") ? (
+                ) : activeFile.mimeType === "application/pdf" ? (
                   <iframe src={previewUrl} className="w-full h-full min-h-[600px]" title="preview" />
-                ) : activeFile.mimeType?.includes("text") ? (
+                ) : activeFile.mimeType?.startsWith("text/") || activeFile.mimeType === "application/json" ? (
                   <iframe src={previewUrl} className="w-full h-full min-h-[600px]" title="preview" />
-                ) : activeFile.mimeType?.includes("word") || activeFile.mimeType?.includes("officedocument") ? (
+                ) : activeFile.mimeType?.startsWith("video/") ? (
+                  <video src={previewUrl} controls className="max-w-full mx-auto max-h-[600px]" />
+                ) : activeFile.mimeType?.startsWith("audio/") ? (
+                  <audio src={previewUrl} controls className="w-full mt-10" />
+                ) : activeFile.mimeType?.includes("word") || activeFile.mimeType?.includes("officedocument") ||
+                  activeFile.mimeType?.includes("ms-excel") || activeFile.mimeType?.includes("ms-powerpoint") ||
+                  activeFile.mimeType?.includes("zip") || activeFile.mimeType?.includes("rar") ? (
                   <div className="flex flex-col items-center justify-center h-full gap-4">
-                    <p className="text-gray-600">Word documents can't be previewed directly.</p>
+                    <p className="text-gray-600">This file type can't be previewed in the browser.</p>
                     <button onClick={() => handleDownload(activeFile)}
                       className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
                       Download to Open
                     </button>
                   </div>
                 ) : (
-                  <iframe src={previewUrl} className="w-full h-full min-h-[600px]" title="preview" />
+                  <div className="flex flex-col items-center justify-center h-full gap-4">
+                    <p className="text-gray-600">Preview not available for this file type.</p>
+                    <button onClick={() => handleDownload(activeFile)}
+                      className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
+                      Download to Open
+                    </button>
+                  </div>
                 )
               ) : (
                 <div className="flex items-center justify-center h-full">
@@ -766,6 +820,13 @@ function Home() {
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         onCreate={handleCreateFolder}
+      />
+
+      {/* ✅ Members Modal */}
+      <FolderMembersModal
+        isOpen={membersModalOpen}
+        onClose={() => { setMembersModalOpen(false); setSelectedMembersFolder(null); }}
+        folder={selectedMembersFolder}
       />
     </div>
   );

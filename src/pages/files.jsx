@@ -8,6 +8,7 @@ import DataService from "../service/axios";
 import ShareModal from "../component/modal/shareModal";
 import FileActionMenu from "../component/modal/fileActionMenu";
 import NewFolderModal from "../component/modal/newfoldermodal";
+import FolderMembersModal from "../component/modal/folderMembersModal";
 
 export default function Folder() {
   const [items, setItems] = useState([]);
@@ -20,9 +21,11 @@ export default function Folder() {
   const [folderFiles, setFolderFiles] = useState([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [membersModalOpen, setMembersModalOpen] = useState(false);
+  const [selectedMembersFolder, setSelectedMembersFolder] = useState(null);
+  const [folderMembers, setFolderMembers] = useState({});
 
   const fileInputRef = useRef();
-
   const user = JSON.parse(localStorage.getItem("user"));
   const currentUserId = user?.user_id;
 
@@ -31,12 +34,74 @@ export default function Folder() {
     fetchSharedFolders();
   }, [currentUserId]);
 
+  // ============================================================
+  // Avatar helpers
+  // ============================================================
+  const getAvatarColor = (name = "") => {
+    const colors = ["bg-red-500", "bg-orange-500", "bg-purple-500", "bg-blue-500", "bg-green-500"];
+    return colors[name.charCodeAt(0) % colors.length];
+  };
+
+  const getInitials = (name = "") =>
+    name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
+
+  const fetchFolderMembers = async (folderId) => {
+    if (folderMembers[folderId]) return;
+    try {
+      const res = await DataService.get(`share-folder/members/${folderId}`);
+      if (res.data.success) {
+        setFolderMembers(prev => ({ ...prev, [folderId]: res.data.members }));
+      }
+    } catch (e) { /* silently fail */ }
+  };
+
+  // ============================================================
+  // AvatarStack component
+  // ============================================================
+  const AvatarStack = ({ folderId, folderData }) => {
+    const members = folderMembers[folderId] || [];
+    if (members.length === 0) return null;
+
+    return (
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          setSelectedMembersFolder(folderData);
+          setMembersModalOpen(true);
+        }}
+        className="flex items-center hover:opacity-80 transition mr-6"
+        title="View shared members"
+      >
+        <div className="flex -space-x-2">
+          {members.slice(0, 3).map((member, idx) => (
+            <div
+              key={idx}
+              className={`w-7 h-7 rounded-full ${getAvatarColor(member.name)} text-white text-xs font-bold flex items-center justify-center ring-2 ring-white`}
+              title={member.name}
+            >
+              {getInitials(member.name)}
+            </div>
+          ))}
+          {members.length > 3 && (
+            <div className="w-7 h-7 rounded-full bg-gray-400 text-white text-xs font-bold flex items-center justify-center ring-2 ring-white">
+              +{members.length - 3}
+            </div>
+          )}
+        </div>
+      </button>
+    );
+  };
+
   const fetchUserFolders = async () => {
     if (!currentUserId) return;
     try {
       setLoading(true);
       const response = await DataService.get(`folder/list/${currentUserId}`);
-      if (response.data.success) setItems(response.data.folders);
+      if (response.data.success) {
+        setItems(response.data.folders);
+        // fetch members for root folders
+        response.data.folders.forEach(f => fetchFolderMembers(f.folder_id));
+      }
     } catch (error) {
       console.error("Error fetching folders:", error);
     } finally {
@@ -64,6 +129,8 @@ export default function Folder() {
           created_time: "",
         }));
         setSharedFolders(mapped);
+         // ✅ ADD THIS LINE — fetch members for shared folders too
+      mapped.forEach(f => fetchFolderMembers(f.folder_id));
       }
     } catch (error) {
       console.warn("Could not load shared folders:", error.message);
@@ -71,7 +138,7 @@ export default function Folder() {
   };
 
   // ============================================================
-  // openFolder — uses file/folder/{id} to get ALL files in folder
+  // openFolder — also fetches members for sub-folders
   // ============================================================
   const openFolder = async (folderId) => {
     setCurrentFolderId(folderId);
@@ -79,7 +146,7 @@ export default function Folder() {
     try {
       const [foldersRes, folderFilesRes] = await Promise.all([
         DataService.get(`folder/list/${currentUserId}`),
-        DataService.get(`file/folder/${folderId}`),  // ← ALL files in folder, any uploader
+        DataService.get(`file/folder/${folderId}`),
       ]);
 
       let contents = [];
@@ -101,6 +168,8 @@ export default function Folder() {
             createdAt: f.created_date,
           }));
         contents = [...contents, ...subFolders];
+        // ✅ fetch members for sub-folders inside open folder
+        subFolders.forEach(f => fetchFolderMembers(f.folder_id));
       }
 
       if (folderFilesRes.data.success) {
@@ -169,9 +238,7 @@ export default function Folder() {
       setFolderFiles(prev => prev.map(f =>
         f.folder_id === folder.folder_id ? { ...f, starred: !f.starred } : f
       ));
-    } catch {
-      alert("Star update failed");
-    }
+    } catch { alert("Star update failed"); }
     setActiveMenu(null);
   };
 
@@ -223,9 +290,6 @@ export default function Folder() {
     setActiveMenu(null);
   };
 
-  // ============================================================
-  // handleFileUpload — re-fetches folder after upload so ALL users' files show
-  // ============================================================
   const handleFileUpload = async (e) => {
     const selectedFiles = Array.from(e.target.files);
     for (const file of selectedFiles) {
@@ -238,16 +302,10 @@ export default function Folder() {
           headers: { 'Content-Type': 'multipart/form-data' },
         });
       } catch (error) {
-        console.error('Error uploading file:', error);
         alert(`Failed to upload ${file.name}`);
       }
     }
-
-    // ── KEY FIX: re-fetch folder so shared users' uploads also appear
-    if (currentFolderId) {
-      await openFolder(currentFolderId);
-    }
-
+    if (currentFolderId) await openFolder(currentFolderId);
     e.target.value = "";
   };
 
@@ -282,8 +340,13 @@ export default function Folder() {
     ...sharedFolders.filter(sf => !items.find(i => i.folder_id === sf.folder_id)),
   ];
 
+  // ============================================================
+  // Render
+  // ============================================================
   return (
     <div className="p-6 min-h-screen bg-green-50 relative">
+
+      {/* Header */}
       <div className="flex justify-between items-center mb-4">
         <h1 className="text-2xl font-bold text-gray-800">My Folders</h1>
         <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
@@ -293,13 +356,14 @@ export default function Folder() {
         </button>
       </div>
 
+      {/* Back Button */}
       {currentFolderId !== null && (
         <button onClick={goBack} className="flex items-center gap-2 text-green-700 font-semibold mb-4">
           <ArrowLeft size={18} /> Back
         </button>
       )}
 
-      {/* FOLDER OPEN */}
+      {/* ===== FOLDER OPEN ===== */}
       {currentFolderId !== null && (
         <div className="mb-6">
           <div className="flex justify-end mb-4 gap-3">
@@ -341,11 +405,16 @@ export default function Folder() {
                       {getFileIcon(file)}
                       <div>
                         <span className="font-medium text-gray-800">{file.name}</span>
-                        {!file.isOwner && (
+                        {!file.isOwner && file.type === "file" && (
                           <p className="text-xs text-gray-400">Uploaded by another user</p>
                         )}
                       </div>
                     </div>
+
+                    {/* ✅ Avatar Stack for sub-folders inside open folder */}
+                    {file.type === "folder" && (
+                      <AvatarStack folderId={file.folder_id} folderData={file} />
+                    )}
 
                     <div className="hidden md:flex flex-col text-right mr-8 w-32">
                       <span className="text-sm text-gray-600">
@@ -385,7 +454,7 @@ export default function Folder() {
         </div>
       )}
 
-      {/* ROOT: own + shared folders */}
+      {/* ===== ROOT: own + shared folders ===== */}
       {currentFolderId === null && (
         <div className="bg-white rounded-xl shadow">
           {loading ? (
@@ -401,6 +470,8 @@ export default function Folder() {
 
               return (
                 <div key={item.folder_id} className="flex items-center justify-between px-6 py-4 border-b hover:bg-green-50 relative">
+
+                  {/* Name + Icon */}
                   <div className="flex items-center gap-3 flex-1 cursor-pointer" onClick={() => openFolder(item.folder_id)}>
                     <FolderIcon className="text-green-600" size={22} />
                     <div>
@@ -413,11 +484,16 @@ export default function Folder() {
                     </div>
                   </div>
 
+                  {/* ✅ Avatar Stack for root folders */}
+                  <AvatarStack folderId={item.folder_id} folderData={item} />
+
+                  {/* Date */}
                   <div className="hidden md:flex flex-col text-right mr-8 w-32">
                     <span className="text-sm text-gray-600">{dateStr}</span>
                     <span className="text-xs text-gray-400">{timeStr}</span>
                   </div>
 
+                  {/* 3-dot Menu */}
                   <div className="relative">
                     <button onClick={() => setActiveMenu(isMenuOpen ? null : item.folder_id)}
                       className="p-2 hover:bg-green-100 rounded-full text-gray-500">
@@ -430,7 +506,11 @@ export default function Folder() {
                         hasViewPermission={true}
                         onStar={toggleStar}
                         onDownload={handleDownload}
-                        onShare={(folder) => { setSelectedFolder({ ...folder, type: "folder" }); setShareModalOpen(true); setActiveMenu(null); }}
+                        onShare={(folder) => {
+                          setSelectedFolder({ ...folder, type: "folder" });
+                          setShareModalOpen(true);
+                          setActiveMenu(null);
+                        }}
                         onRename={handleRename}
                         onDelete={handleDelete}
                       />
@@ -445,6 +525,7 @@ export default function Folder() {
         </div>
       )}
 
+      {/* Modals */}
       <NewFolderModal isOpen={modalOpen} onClose={() => setModalOpen(false)} onCreate={handleCreateFolder} />
 
       {shareModalOpen && (
@@ -457,6 +538,13 @@ export default function Folder() {
           />
         </div>
       )}
+
+      <FolderMembersModal
+        isOpen={membersModalOpen}
+        onClose={() => { setMembersModalOpen(false); setSelectedMembersFolder(null); }}
+        folder={selectedMembersFolder}
+      />
+
     </div>
   );
 }

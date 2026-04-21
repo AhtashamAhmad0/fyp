@@ -1,17 +1,32 @@
 import { Link, useLocation, useNavigate, Outlet } from "react-router-dom";
 import { FaHome, FaFolder, FaBell, FaUser, FaSignOutAlt, FaBars } from "react-icons/fa";
-import { useState } from "react";
+import { useState ,useEffect} from "react";
 
 export default function DashboardLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
+    const [user, setUser] = useState({ first_name: "", last_name: "", email: "" });
   const location = useLocation();
   const navigate = useNavigate();
+ useEffect(() => {
+    const storedUser = JSON.parse(localStorage.getItem("user"));
+    if (storedUser) {
+      setUser({
+        first_name: storedUser.first_name || "",
+        last_name: storedUser.last_name || "",
+        email: storedUser.email || "",
+      });
+    } else {
+      // If no user info, redirect to signin page
+      navigate("/signin");
+    }
+  }, [navigate]);
 
   const links = [
     { name: "Home", path: "/dashboard", icon: <FaHome /> },
     { name: "Folder", path: "/dashboard/files", icon: <FaFolder /> },
     { name: "Notifications", path: "/dashboard/notifications", icon: <FaBell /> },
     { name: "Account", path: "/dashboard/account", icon: <FaUser /> },
+    { name: "Devices", path: "/dashboard/devices", icon: <FaBars /> }
   ];
 
   return (
@@ -63,7 +78,7 @@ export default function DashboardLayout() {
 
           <div className="flex items-center gap-6">
             <div className="text-right border-r border-green-800 pr-4">
-              <p className="text-sm font-semibold text-white">Hammad Arshad</p>
+              <p className="text-lg font-semibold text-white">{user.first_name} {user.last_name}</p>
             </div>
             
             <button

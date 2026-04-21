@@ -9,7 +9,7 @@ import DashboardLayout from "./component/common/dashboard";
 import Notifications from "./pages/notifications";
 import Account from "./pages/account";
 import Files from "./pages/files";
-
+import Devices from "./component/modal/devices";
 export default function App() {
   return (
     <Router>
@@ -21,10 +21,11 @@ export default function App() {
         <Route path="/dashboard" element={<DashboardLayout />}>
           <Route index element={<Home />} />
           <Route path="notifications" element={<Notifications />} />
-                    <Route path="files" element={<Files />} />
+          <Route path="files" element={<Files />} />
 
-          <Route path="account" element={<Account/>} />
+          <Route path="account" element={<Account />} />
 
+          <Route path="devices" element={<Devices />} />
         </Route>
 
       </Routes>
