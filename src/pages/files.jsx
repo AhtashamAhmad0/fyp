@@ -24,6 +24,8 @@ export default function Folder() {
   const [membersModalOpen, setMembersModalOpen] = useState(false);
   const [selectedMembersFolder, setSelectedMembersFolder] = useState(null);
   const [folderMembers, setFolderMembers] = useState({});
+const [dragActive, setDragActive] = useState(false);
+const [hoverFolderId, setHoverFolderId] = useState(null);
 
   const fileInputRef = useRef();
   const user = JSON.parse(localStorage.getItem("user"));
@@ -340,11 +342,63 @@ export default function Folder() {
     ...sharedFolders.filter(sf => !items.find(i => i.folder_id === sf.folder_id)),
   ];
 
+  // ================= DRAG & DROP HELPERS =================
+const handleGlobalDragOver = (e) => {
+  e.preventDefault();
+  setDragActive(true);
+};
+
+const handleGlobalDragLeave = (e) => {
+  e.preventDefault();
+  setDragActive(false);
+};
+
+const uploadToSpecificFolder = async (files, targetFolderId) => {
+  for (const file of files) {
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("uploader_id", currentUserId);
+      formData.append("folder_id", targetFolderId);
+
+      await DataService.post("file/upload", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+    } catch {
+      alert(`Failed to upload ${file.name}`);
+    }
+  }
+
+  // refresh view if we are inside that folder
+  if (currentFolderId === targetFolderId) {
+    await openFolder(targetFolderId);
+  } else {
+    await fetchUserFolders();
+  }
+};
+
+const handleDropOnFolder = async (e, folderId) => {
+  e.preventDefault();
+  e.stopPropagation();
+  setDragActive(false);
+  setHoverFolderId(null);
+
+  const files = Array.from(e.dataTransfer.files);
+  if (files.length === 0) return;
+
+  await uploadToSpecificFolder(files, folderId);
+};
   // ============================================================
   // Render
   // ============================================================
   return (
-    <div className="p-6 min-h-screen bg-green-50 relative">
+    <div
+  className={`p-6 min-h-screen relative transition ${
+    dragActive ? "bg-green-100" : "bg-green-50"
+  }`}
+  onDragOver={handleGlobalDragOver}
+  onDragLeave={handleGlobalDragLeave}
+>
 
       {/* Header */}
       <div className="flex justify-between items-center mb-4">
@@ -399,7 +453,28 @@ export default function Folder() {
                 const hasViewPermission = file.permission === "view" || hasEditPermission;
 
                 return (
-                  <div key={file.id} className="flex items-center justify-between px-6 py-4 border-b hover:bg-green-50 relative">
+                  <div
+  key={file.id}
+  onDragOver={(e) => {
+    if (file.type === "folder") {
+      e.preventDefault();
+      setHoverFolderId(file.folder_id);
+    }
+  }}
+  onDragLeave={() => setHoverFolderId(null)}
+  onDrop={(e) => {
+    if (file.type === "folder") {
+      handleDropOnFolder(e, file.folder_id);
+    }
+  }}
+  className={`flex items-center justify-between px-6 py-4 border-b relative transition
+    ${
+      hoverFolderId === file.folder_id
+        ? "bg-green-200 ring-2 ring-green-500"
+        : "hover:bg-green-50"
+    }
+  `}
+>
                     <div className="flex items-center gap-3 flex-1 cursor-pointer"
                       onClick={() => file.type === "folder" ? openFolder(file.folder_id) : null}>
                       {getFileIcon(file)}
@@ -469,7 +544,18 @@ export default function Folder() {
               const isShared = item.shared === true && item.isOwner === false;
 
               return (
-                <div key={item.folder_id} className="flex items-center justify-between px-6 py-4 border-b hover:bg-green-50 relative">
+                <div
+  key={item.folder_id}
+  onDragOver={(e) => {
+    e.preventDefault();
+    setHoverFolderId(item.folder_id);
+  }}
+  onDragLeave={() => setHoverFolderId(null)}
+  onDrop={(e) => handleDropOnFolder(e, item.folder_id)}
+  className={`flex items-center justify-between px-6 py-4 border-b relative transition
+    ${hoverFolderId === item.folder_id ? "bg-green-200 ring-2 ring-green-500" : "hover:bg-green-50"}
+  `}
+>
 
                   {/* Name + Icon */}
                   <div className="flex items-center gap-3 flex-1 cursor-pointer" onClick={() => openFolder(item.folder_id)}>

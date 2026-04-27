@@ -4,10 +4,10 @@ import FileActionMenu from "../component/modal/fileActionMenu";
 import ShareModal from "../component/modal/shareModal";
 import FolderMembersModal from "../component/modal/folderMembersModal";
 import {
-  Folder, FileText, Share2, FileImage, File, X, ArrowLeft, MoreVertical,
+  Folder, FileText, Share2, FileImage, File, X, ArrowLeft, MoreVertical, LayoutGrid, List
 } from "lucide-react";
 import DataService from "../service/axios";
-
+import GridView from "../component/modal/gridView";
 function Home() {
   const [files, setFiles] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
@@ -23,6 +23,8 @@ function Home() {
   const [folderMembers, setFolderMembers] = useState({});
   const [membersModalOpen, setMembersModalOpen] = useState(false);
   const [selectedMembersFolder, setSelectedMembersFolder] = useState(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [viewMode, setViewMode] = useState("list"); // or "grid"
 
   const user = JSON.parse(localStorage.getItem("user"));
   const currentUserId = user?.user_id;
@@ -40,7 +42,14 @@ function Home() {
     };
     loadData();
   }, [currentUserId]);
-
+  //gridview
+  const handleOpenItem = (file) => {
+    if (file.type === "folder") {
+      openFolder(file.folder_id);
+    } else {
+      handleOpenFile(file);
+    }
+  };
   // ============================================================
   // Avatar helpers
   // ============================================================
@@ -69,13 +78,15 @@ function Home() {
     try {
       setLoading(true);
 
-      const [foldersRes, filesRes] = await Promise.all([
+      const [foldersRes, recentFilesRes, recentFoldersRes] = await Promise.all([
         DataService.get(`folder/list/${currentUserId}`),
-        DataService.get(`file/user/${currentUserId}`),
+        DataService.get(`files/recent/${currentUserId}`),
+        DataService.get(`folder/recent/${currentUserId}`),  // ✅ recent folders
       ]);
 
       let allItems = [];
 
+      // Own folders (all, for navigation)
       if (foldersRes.data.success) {
         const folders = foldersRes.data.folders.map(f => ({
           id: `folder_${f.folder_id}`,
@@ -90,26 +101,56 @@ function Home() {
           permission: "edit",
         }));
         allItems = [...allItems, ...folders];
-        // fetch members for own folders
         folders.forEach(f => fetchFolderMembers(f.folder_id));
       }
 
-      if (filesRes.data.success) {
-        const userFiles = filesRes.data.files.map(apiFile => ({
+      // Recent FILES — parentId null so they show in Recent section
+      if (recentFilesRes.data.success) {
+        const recentFiles = recentFilesRes.data.files.map(apiFile => ({
           id: `file_${apiFile.file_id}`,
           file_id: apiFile.file_id,
           name: apiFile.name,
           type: "file",
           mimeType: getFileMimeType(apiFile.name),
-          parentId: apiFile.folder_id,
+          parentId: null,
           starred: false,
           shared: false,
-          createdAt: apiFile.created_date,
+          createdAt: apiFile.created_date || new Date(),
           apiPath: apiFile.path,
           permission: "edit",
           isOwner: true,
         }));
-        allItems = [...allItems, ...userFiles];
+        // avoid duplicates with files already in allItems
+        const newFiles = recentFiles.filter(rf => !allItems.find(a => a.file_id === rf.file_id));
+        allItems = [...allItems, ...newFiles];
+      }
+
+      // ✅ Recent FOLDERS — parentId null so they show in Recent section
+      if (recentFoldersRes.data.success) {
+        const recentFolders = recentFoldersRes.data.folders.map(f => ({
+          id: `folder_${f.folder_id}`,
+          folder_id: f.folder_id,
+          name: f.name,
+          type: "folder",
+          parentId: null,           // ✅ null = shows in Recent
+          starred: false,
+          shared: false,
+          createdAt: new Date(),
+          isOwner: true,
+          permission: "edit",
+        }));
+        // avoid duplicates — recent folder may already be in allItems from folder/list
+        // update existing entry's parentId to null so it shows in Recent
+        recentFolders.forEach(rf => {
+          const existingIndex = allItems.findIndex(a => a.folder_id === rf.folder_id);
+          if (existingIndex !== -1) {
+            // update parentId to null so it appears in Recent section
+            allItems[existingIndex] = { ...allItems[existingIndex], parentId: null };
+          } else {
+            allItems.push(rf);
+          }
+        });
+        recentFolders.forEach(f => fetchFolderMembers(f.folder_id));
       }
 
       // Shared FILES
@@ -160,7 +201,6 @@ function Home() {
               sharedBy: sf.shared_by,
             }));
           allItems = [...allItems, ...sharedFolders];
-          // ✅ ADD THIS LINE — fetch members for shared folders too
           sharedFolders.forEach(f => fetchFolderMembers(f.folder_id));
         }
       } catch (e) {
@@ -269,51 +309,52 @@ function Home() {
   };
 
   const handleFolderUpload = async (e) => {
-    const uploadedFiles = Array.from(e.target.files);
-    const folderStructure = {};
-    const newFiles = [];
-    setLoading(true);
+    const files = Array.from(e.target.files);
+    if (files.length === 0) return;
 
-    uploadedFiles.forEach((file) => {
-      const pathParts = file.webkitRelativePath.split('/');
-      let currentParentId = currentFolderId;
-      for (let i = 0; i < pathParts.length - 1; i++) {
-        const folderName = pathParts.slice(0, i + 1).join('/');
-        if (!folderStructure[folderName]) {
-          const folderId = `folder_${Date.now()}_${Math.random()}`;
-          folderStructure[folderName] = {
-            id: folderId, name: pathParts[i], type: "folder",
-            parentId: currentParentId, starred: false, shared: false,
-            createdAt: new Date(), permission: "edit", isOwner: true,
-          };
-          currentParentId = folderId;
-        } else {
-          currentParentId = folderStructure[folderName].id;
-        }
+    try {
+      setLoading(true);
+
+      const formData = new FormData();
+
+      // Required by your controller
+      formData.append("owner_id", currentUserId);
+
+      // First folder name from webkit path
+      const rootFolderName = files[0].webkitRelativePath.split("/")[0];
+      formData.append("folder_name", rootFolderName);
+
+      // If uploading inside an opened folder
+      if (currentFolderId) {
+        const rawFolderId = currentFolderId.toString().replace("folder_", "");
+        formData.append("parent_id", rawFolderId);
       }
-    });
 
-    Object.values(folderStructure).forEach(folder => newFiles.push(folder));
-
-    uploadedFiles.forEach((file) => {
-      const pathParts = file.webkitRelativePath.split('/');
-      let parentFolderId = currentFolderId;
-      if (pathParts.length > 1) {
-        const parentFolderPath = pathParts.slice(0, -1).join('/');
-        if (folderStructure[parentFolderPath]) parentFolderId = folderStructure[parentFolderPath].id;
-      }
-      newFiles.push({
-        id: `file_${Date.now()}_${Math.random()}`,
-        name: pathParts[pathParts.length - 1], type: "file",
-        mimeType: file.type || getFileMimeType(file.name),
-        parentId: parentFolderId, starred: false, shared: false,
-        createdAt: new Date(), file: file, permission: "edit", isOwner: true,
+      // Append files + relative_path_i EXACTLY how your API expects
+      files.forEach((file, index) => {
+        formData.append("files", file);
+        formData.append(`relative_path_${index}`, file.webkitRelativePath);
       });
-    });
 
-    setFiles((prev) => [...prev, ...newFiles]);
-    setLoading(false);
-    e.target.value = "";
+      await DataService.post("folder/upload", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+
+      // Refresh UI from server after upload
+      if (currentFolderId) {
+        await openFolder(currentFolderId);
+      } else {
+        await fetchFiles();
+      }
+
+      alert("Folder uploaded successfully!");
+    } catch (error) {
+      console.error("Folder upload failed:", error);
+      alert("Folder upload failed");
+    } finally {
+      setLoading(false);
+      e.target.value = "";
+    }
   };
 
   // ============================================================
@@ -521,8 +562,9 @@ function Home() {
   // ============================================================
   // Filtering
   // ============================================================
+  // ✅ Recent shows both files AND folders with parentId === null
   const recentFiles = files
-    .filter((f) => f.parentId === null || f.parentId === undefined)
+    .filter((f) => f.parentId === null)
     .filter((f) => f.name.toLowerCase().includes(searchTerm.toLowerCase()));
 
   const starredFiles = files
@@ -547,6 +589,100 @@ function Home() {
     return <File className="text-gray-500" size={22} />;
   };
 
+  // ================= DRAG & DROP =================
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(true);
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+  };
+
+  const handleDrop = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+
+    const items = e.dataTransfer.items;
+
+    if (!items) return;
+
+    let files = [];
+    let folderFiles = [];
+
+    // Detect folders vs files
+    for (let i = 0; i < items.length; i++) {
+      const entry = items[i].webkitGetAsEntry();
+      if (!entry) continue;
+
+      if (entry.isFile) {
+        const file = items[i].getAsFile();
+        if (file) files.push(file);
+      }
+
+      if (entry.isDirectory) {
+        await readFolder(entry, folderFiles);
+      }
+    }
+
+    // If folder dropped → use your EXISTING folder upload
+    if (folderFiles.length > 0) {
+      simulateFolderUpload(folderFiles);
+    }
+
+    // If normal files dropped → use your EXISTING file upload
+    if (files.length > 0) {
+      simulateFileUpload(files);
+    }
+  };
+
+  // Recursively read folder
+  const readFolder = async (entry, fileList, path = "") => {
+    const reader = entry.createReader();
+
+    const readEntries = () =>
+      new Promise((resolve) => {
+        reader.readEntries(resolve);
+      });
+
+    let entries = await readEntries();
+
+    for (const ent of entries) {
+      if (ent.isFile) {
+        await new Promise((resolve) => {
+          ent.file((file) => {
+            Object.defineProperty(file, "webkitRelativePath", {
+              value: path + file.name,
+            });
+            fileList.push(file);
+            resolve();
+          });
+        });
+      } else if (ent.isDirectory) {
+        await readFolder(ent, fileList, path + ent.name + "/");
+      }
+    }
+  };
+
+  // Reuse your file upload
+  const simulateFileUpload = (files) => {
+    const dt = new DataTransfer();
+    files.forEach((f) => dt.items.add(f));
+    fileInputRef.current.files = dt.files;
+    handleFileUpload({ target: { files: dt.files, value: "" } });
+  };
+
+  // Reuse your folder upload
+  const simulateFolderUpload = (files) => {
+    const dt = new DataTransfer();
+    files.forEach((f) => dt.items.add(f));
+    folderInputRef.current.files = dt.files;
+    handleFolderUpload({ target: { files: dt.files, value: "" } });
+  };
   // ============================================================
   // AvatarStack — reusable inside FileRow
   // ============================================================
@@ -656,8 +792,23 @@ function Home() {
   // Render
   // ============================================================
   return (
-    <div className="min-h-screen bg-green-50 overflow-auto">
+    <div
+      className={`min-h-screen overflow-auto transition-all ${dragActive ? "bg-green-100 ring-4 ring-green-400" : "bg-green-50"
+        }`}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <header className="bg-white border-b px-6 py-4 flex justify-between items-center">
+        {dragActive && (
+          <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 pointer-events-none">
+
+            <div className="bg-white px-10 py-6 rounded-xl shadow-2xl text-green-800 text-xl font-semibold">
+              Drop files or folders to upload
+            </div>
+
+          </div>
+        )}
         <input
           type="text"
           placeholder="Search files..."
@@ -665,6 +816,7 @@ function Home() {
           onChange={(e) => setSearchTerm(e.target.value)}
           className="bg-green-100 px-4 py-2 rounded-lg w-1/3 focus:ring-2 focus:ring-green-900 outline-none"
         />
+
         <div className="flex gap-3">
           <button onClick={handleUploadClick} disabled={loading}
             className="bg-green-800 hover:bg-green-700 text-white px-4 py-2 rounded-lg disabled:opacity-50">
@@ -678,6 +830,16 @@ function Home() {
             className="border border-green-800 text-green-800 px-4 py-2 rounded-lg hover:bg-green-50">
             New Folder
           </button>
+          {/* VIEW + ACTION BUTTONS */}
+          <div className="flex gap-3 items-center">
+            {/* LIST / GRID BUTTONS */}
+            <button
+              onClick={() => setViewMode(viewMode === "list" ? "grid" : "list")}
+              className="px-3 py-2 rounded border border-green-800 text-green-800"
+            >
+              {viewMode === "list" ? <LayoutGrid size={18} /> : <List size={18} />}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -732,7 +894,13 @@ function Home() {
           <section className="max-w-6xl mx-auto mt-6 bg-white rounded-xl shadow">
             <h2 className="px-6 py-4 font-bold bg-green-100 border-b">Recent</h2>
             {recentFiles.length > 0 ? (
-              recentFiles.map((file) => <FileRow key={file.id} file={file} section="recent" />)
+              viewMode === "list" ? (
+                recentFiles.map((file) => (
+                  <FileRow key={file.id} file={file} section="recent" />
+                ))
+              ) : (
+                <GridView files={recentFiles} onOpen={handleOpenItem} />
+              )
             ) : (
               <div className="p-6 text-gray-500 text-center">{loading ? "Loading..." : "No recent files found."}</div>
             )}
@@ -741,16 +909,24 @@ function Home() {
           <section className="max-w-6xl mx-auto mt-8 bg-white rounded-xl shadow">
             <h2 className="px-6 py-4 font-bold bg-green-100 border-b">Starred</h2>
             {starredFiles.length > 0 ? (
-              starredFiles.map((file) => <FileRow key={file.id} file={file} section="starred" />)
+              viewMode === "list"
+                ? starredFiles.map((file) => (
+                  <FileRow key={file.id} file={file} section="starred" />
+                ))
+                : <GridView files={starredFiles} onOpen={handleOpenItem} />
             ) : (
               <div className="p-6 text-gray-500 text-center">No starred files yet.</div>
             )}
           </section>
 
           <section className="max-w-6xl mx-auto mt-8 mb-20 bg-white rounded-xl shadow">
-            <h2 className="px-6 py-4 font-bold bg-green-100 border-b">Shared with Me</h2>
+            <h2 className="px-6 py-4 font-bold bg-green-100 border-b">Shared </h2>
             {sharedFiles.length > 0 ? (
-              sharedFiles.map((file) => <FileRow key={file.id} file={file} section="shared" />)
+              viewMode === "list"
+                ? sharedFiles.map((file) => (
+                  <FileRow key={file.id} file={file} section="shared" />
+                ))
+                : <GridView files={sharedFiles} onOpen={handleOpenItem} />
             ) : (
               <div className="p-6 text-gray-500 text-center">No shared files or folders yet.</div>
             )}

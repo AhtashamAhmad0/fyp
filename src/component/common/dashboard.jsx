@@ -26,7 +26,7 @@ export default function DashboardLayout() {
     { name: "Folder", path: "/dashboard/files", icon: <FaFolder /> },
     { name: "Notifications", path: "/dashboard/notifications", icon: <FaBell /> },
     { name: "Account", path: "/dashboard/account", icon: <FaUser /> },
-    { name: "Devices", path: "/dashboard/devices", icon: <FaBars /> }
+    // { name: "Devices", path: "/dashboard/devices", icon: <FaBars /> }
   ];
 
   return (

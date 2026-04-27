@@ -22,6 +22,19 @@ export default function SignIn() {
       const response = await DataService.post("/auth/login", form);
 
       const userData = response.data;
+      // After successful login, register the device
+try {
+    await DataService.post("/devices/register", {
+        UserId: userData.user_id,
+        DeviceName: navigator.platform, // e.g., "Win32"
+        DeviceType: /Mobi|Android/i.test(navigator.userAgent) ? "Mobile" : "Desktop",
+        UserAgent: navigator.userAgent,
+        IPAddress: "0.0.0.0" // Ideally, let the backend handle IP extraction
+    });
+} catch (devErr) {
+    console.error("Device registration failed", devErr);
+}
+
       localStorage.setItem(
         "user",
         JSON.stringify({
