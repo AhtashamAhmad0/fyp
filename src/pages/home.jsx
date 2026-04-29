@@ -53,13 +53,49 @@ function Home() {
   // ============================================================
   // Avatar helpers
   // ============================================================
-  const getAvatarColor = (name = "") => {
-    const colors = ["bg-red-500", "bg-orange-500", "bg-purple-500", "bg-blue-500", "bg-green-500"];
-    return colors[name.charCodeAt(0) % colors.length];
+  const avatarColors = [
+    "bg-red-500",
+    "bg-orange-500",
+    "bg-amber-500",
+    "bg-yellow-500",
+    "bg-lime-500",
+    "bg-green-500",
+    "bg-emerald-500",
+    "bg-teal-500",
+    "bg-cyan-500",
+    "bg-sky-500",
+    "bg-blue-500",
+    "bg-indigo-500",
+    "bg-violet-500",
+    "bg-purple-500",
+    "bg-pink-500",
+  ];
+
+  const getAvatarColor = (name = "U") => {
+    const safe = name?.trim() || "User";
+
+    let hash = 5381; // better seed
+
+    for (let i = 0; i < safe.length; i++) {
+      hash = (hash * 33) ^ safe.charCodeAt(i);
+    }
+
+    const index = Math.abs(hash) % avatarColors.length;
+    return avatarColors[index];
   };
 
-  const getInitials = (name = "") =>
-    name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
+  const getInitials = (name = "") => {
+    const safe = name?.trim();
+    if (!safe) return "U";
+
+    return safe
+      .split(" ")
+      .filter(Boolean)
+      .map(n => n[0])
+      .join("")
+      .toUpperCase()
+      .slice(0, 2);
+  };
 
   const fetchFolderMembers = async (folderId) => {
     if (folderMembers[folderId]) return;
@@ -530,32 +566,35 @@ function Home() {
   const handleDownload = async (file) => {
     try {
       setLoading(true);
+
       if (file.type === "folder") {
-        const folderContents = files.filter((f) => f.parentId === file.id && f.type === "file");
-        if (folderContents.length === 0) { alert("This folder is empty."); return; }
-        const JSZip = (await import("jszip")).default;
-        const zip = new JSZip();
-        for (const f of folderContents) {
-          try {
-            const res = await DataService.get(`files/download/${f.file_id}`, { responseType: "blob" });
-            zip.file(f.name, res.data);
-          } catch (err) { console.error(`Failed: ${f.name}`, err); }
-        }
-        const zipBlob = await zip.generateAsync({ type: "blob" });
-        const url = window.URL.createObjectURL(zipBlob);
+        // ✅ Use backend ZIP endpoint
+        const response = await DataService.get(`folder/download/${file.folder_id}`, {
+          responseType: "blob",
+        });
+        const url = window.URL.createObjectURL(new Blob([response.data]));
         const a = document.createElement("a");
-        a.href = url; a.download = `${file.name}.zip`;
-        document.body.appendChild(a); a.click();
-        window.URL.revokeObjectURL(url); document.body.removeChild(a);
+        a.href = url;
+        a.download = `${file.name}.zip`;
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        document.body.removeChild(a);
         return;
       }
-      const response = await DataService.get(`files/download/${file.file_id}`, { responseType: 'blob' });
+
+      // File download — unchanged
+      const response = await DataService.get(`files/download/${file.file_id}`, { responseType: "blob" });
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const a = document.createElement("a");
-      a.href = url; a.download = file.name;
-      document.body.appendChild(a); a.click();
-      window.URL.revokeObjectURL(url); document.body.removeChild(a);
-    } catch { alert('Failed to download item'); }
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+
+    } catch { alert("Failed to download item"); }
     finally { setLoading(false); setActiveMenu({ id: null, section: null }); }
   };
 
@@ -899,7 +938,17 @@ function Home() {
                   <FileRow key={file.id} file={file} section="recent" />
                 ))
               ) : (
-                <GridView files={recentFiles} onOpen={handleOpenItem} />
+                <GridView
+                  files={recentFiles}
+                  onOpen={handleOpenItem}
+                  activeMenu={activeMenu}
+                  setActiveMenu={setActiveMenu}
+                  onStar={toggleStar}
+                  onDownload={handleDownload}
+                  onShare={toggleShare}
+                  onRename={handleRename}
+                  onDelete={handleDelete}
+                />
               )
             ) : (
               <div className="p-6 text-gray-500 text-center">{loading ? "Loading..." : "No recent files found."}</div>

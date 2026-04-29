@@ -1,35 +1,72 @@
-import { Folder, FileText, FileImage, File } from "lucide-react";
+import { MoreVertical, Folder, FileText, FileImage, File } from "lucide-react";
+import FileActionMenu from "./fileActionMenu";
 
-export default function GridView({ files, onOpen }) {
+export default function GridView({
+  files,
+  onOpen,
+  activeMenu,
+  setActiveMenu,
+  onStar,
+  onDownload,
+  onShare,
+  onRename,
+  onDelete,
+}) {
 
-  const getFileIcon = (file) => {
-    if (file.type === "folder") return <Folder className="text-green-600" size={40} />;
-    if (file.mimeType?.includes("image")) return <FileImage className="text-green-500" size={40} />;
-    if (file.mimeType?.includes("pdf")) return <FileText className="text-red-500" size={40} />;
-    return <File className="text-gray-500" size={40} />;
+  const getIcon = (file) => {
+    if (file.type === "folder") return <Folder size={40} className="text-green-600" />;
+    if (file.mimeType?.includes("image")) return <FileImage size={40} className="text-green-500" />;
+    if (file.mimeType?.includes("pdf")) return <FileText size={40} className="text-red-500" />;
+    return <File size={40} className="text-gray-500" />;
   };
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 p-4">
-      {files.map((file) => (
-        <div
-          key={file.id}
-          onClick={() => onOpen(file)}
-          className="bg-white rounded-xl shadow hover:shadow-lg transition cursor-pointer p-4 flex flex-col items-center text-center"
-        >
-          <div className="mb-3">{getFileIcon(file)}</div>
+    <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-6 p-6">
+      {files.map((file) => {
+        const isOpen = activeMenu.id === file.id;
 
-          <p className="text-sm font-medium text-gray-800 break-all line-clamp-2">
-            {file.name}
-          </p>
+        return (
+          <div
+            key={file.id}
+            className="relative bg-white border rounded-xl p-4 hover:shadow-lg transition group"
+          >
+            {/* 3 dots */}
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveMenu(isOpen ? { id: null } : { id: file.id });
+              }}
+              className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 p-1 rounded-full hover:bg-green-100"
+            >
+              <MoreVertical size={18} />
+            </button>
 
-          <p className="text-xs text-gray-400 mt-2">
-            {file.createdAt
-              ? new Date(file.createdAt).toLocaleDateString()
-              : ""}
-          </p>
-        </div>
-      ))}
+            {isOpen && (
+              <div className="absolute top-10 right-2 z-50">
+                <FileActionMenu
+                  file={file}
+                  hasEditPermission={true}
+                  hasViewPermission={true}
+                  onStar={onStar}
+                  onDownload={onDownload}
+                  onShare={onShare}
+                  onRename={onRename}
+                  onDelete={onDelete}
+                />
+              </div>
+            )}
+
+            {/* Icon + name */}
+            <div
+              onClick={() => onOpen(file)}
+              className="flex flex-col items-center justify-center cursor-pointer"
+            >
+              {getIcon(file)}
+              <p className="mt-3 text-sm text-center break-words">{file.name}</p>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

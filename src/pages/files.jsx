@@ -40,9 +40,28 @@ const [hoverFolderId, setHoverFolderId] = useState(null);
   // Avatar helpers
   // ============================================================
   const getAvatarColor = (name = "") => {
-    const colors = ["bg-red-500", "bg-orange-500", "bg-purple-500", "bg-blue-500", "bg-green-500"];
-    return colors[name.charCodeAt(0) % colors.length];
-  };
+  const colors = [
+    "bg-red-500",
+    "bg-orange-500",
+    "bg-yellow-500",
+    "bg-green-500",
+    "bg-teal-500",
+    "bg-blue-500",
+    "bg-indigo-500",
+    "bg-purple-500",
+    "bg-pink-500",
+  ];
+
+  let hash = 0;
+
+  for (let i = 0; i < name.length; i++) {
+    hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  }
+
+  const index = Math.abs(hash % colors.length);
+  return colors[index];
+};
+
 
   const getInitials = (name = "") =>
     name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
@@ -244,27 +263,23 @@ const [hoverFolderId, setHoverFolderId] = useState(null);
     setActiveMenu(null);
   };
 
-  const handleDownload = async (folder) => {
-    try {
-      const folderContents = folderFiles.filter(f => f.folder_id === folder.folder_id && f.type === "file");
-      if (folderContents.length === 0) { alert("This folder is empty."); return; }
-      const JSZip = (await import("jszip")).default;
-      const zip = new JSZip();
-      for (const f of folderContents) {
-        try {
-          const res = await DataService.get(`files/download/${f.file_id}`, { responseType: "blob" });
-          zip.file(f.name, res.data);
-        } catch (err) { console.error(`Failed: ${f.name}`, err); }
-      }
-      const zipBlob = await zip.generateAsync({ type: "blob" });
-      const url = window.URL.createObjectURL(zipBlob);
-      const a = document.createElement("a");
-      a.href = url; a.download = `${folder.name}.zip`;
-      document.body.appendChild(a); a.click();
-      window.URL.revokeObjectURL(url); document.body.removeChild(a);
-    } catch { alert("Download failed"); }
-    setActiveMenu(null);
-  };
+ const handleDownload = async (folder) => {
+  try {
+    // ✅ Use backend ZIP endpoint
+    const response = await DataService.get(`folder/download/${folder.folder_id}`, {
+      responseType: "blob",
+    });
+    const url = window.URL.createObjectURL(new Blob([response.data]));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${folder.name}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+  } catch { alert("Download failed"); }
+  setActiveMenu(null);
+};
 
   const handleDelete = async (folder) => {
     if (!window.confirm(`Delete "${folder.name}"?`)) return;

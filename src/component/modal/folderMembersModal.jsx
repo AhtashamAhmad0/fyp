@@ -15,8 +15,33 @@ export default function FolderMembersModal({ isOpen, onClose, folder }) {
   const fetchMembers = async () => {
     try {
       setLoading(true);
-      const res = await DataService.get(`share-folder/members/${folder.folder_id}`);
-      if (res.data.success) setMembers(res.data.members);
+
+      const res = await DataService.get(
+        `share-folder/members/${folder.folder_id}`
+      );
+
+      if (res.data.success) {
+        const apiMembers = res.data.members || [];
+
+        // ✅ Create owner object from folder data
+        const ownerMember = {
+          name: folder.owner_name || folder.shared_by || "Owner",
+          email: folder.owner_email || "owner@email.com",
+          can_edit: true,
+          isOwner: true,
+        };
+
+        // ✅ Check if owner already exists in API response
+        const ownerExists = apiMembers.some(
+          (m) => m.email === ownerMember.email
+        );
+
+        const finalMembers = ownerExists
+          ? apiMembers
+          : [ownerMember, ...apiMembers];
+
+        setMembers(finalMembers);
+      }
     } catch (err) {
       console.error("Error fetching members:", err);
     } finally {
@@ -27,19 +52,34 @@ export default function FolderMembersModal({ isOpen, onClose, folder }) {
   if (!isOpen) return null;
 
   // Generate consistent color from name
-  const getAvatarColor = (name = "") => {
-    const colors = [
-      "bg-red-500", "bg-orange-500", "bg-amber-500",
-      "bg-green-500", "bg-teal-500", "bg-blue-500",
-      "bg-indigo-500", "bg-purple-500", "bg-pink-500",
-    ];
-    const index = name.charCodeAt(0) % colors.length;
-    return colors[index];
-  };
+ const getAvatarColor = (name = "U") => {
+  const colors = [
+    "bg-red-500", "bg-orange-500", "bg-amber-500",
+    "bg-green-500", "bg-teal-500", "bg-blue-500",
+    "bg-indigo-500", "bg-purple-500", "bg-pink-500",
+  ];
+
+  // fallback if name missing
+  const safe = name && name.length ? name : "User";
+
+  // hash full string, not only first char
+  let hash = 0;
+  for (let i = 0; i < safe.length; i++) {
+    hash += safe.charCodeAt(i);
+  }
+
+  return colors[hash % colors.length];
+};
 
   const getInitials = (name = "") => {
-    return name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
-  };
+  if (!name) return "U";
+  return name
+    .split(" ")
+    .map((n) => n[0])
+    .join("")
+    .toUpperCase()
+    .slice(0, 2);
+};
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
@@ -93,15 +133,19 @@ export default function FolderMembersModal({ isOpen, onClose, folder }) {
                   </div>
 
                   {/* Permission Badge */}
-                  <div className={`flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${
-                    member.can_edit
-                      ? "bg-green-100 text-green-700"
-                      : "bg-blue-100 text-blue-700"
-                  }`}>
-                    {member.can_edit
-                      ? <><Shield size={11} /> Can Edit</>
-                      : <><Eye size={11} /> Can View</>
-                    }
+                  <div className={`flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${member.isOwner
+                      ? "bg-yellow-100 text-yellow-700"
+                      : member.can_edit
+                        ? "bg-green-100 text-green-700"
+                        : "bg-blue-100 text-blue-700"
+                    }`}>
+                    {member.isOwner ? (
+                      <>👑 Owner</>
+                    ) : member.can_edit ? (
+                      <><Shield size={11} /> Can Edit</>
+                    ) : (
+                      <><Eye size={11} /> Can View</>
+                    )}
                   </div>
                 </div>
               ))}
