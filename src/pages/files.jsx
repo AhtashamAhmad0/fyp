@@ -24,8 +24,8 @@ export default function Folder() {
   const [membersModalOpen, setMembersModalOpen] = useState(false);
   const [selectedMembersFolder, setSelectedMembersFolder] = useState(null);
   const [folderMembers, setFolderMembers] = useState({});
-const [dragActive, setDragActive] = useState(false);
-const [hoverFolderId, setHoverFolderId] = useState(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [hoverFolderId, setHoverFolderId] = useState(null);
 
   const fileInputRef = useRef();
   const user = JSON.parse(localStorage.getItem("user"));
@@ -40,27 +40,27 @@ const [hoverFolderId, setHoverFolderId] = useState(null);
   // Avatar helpers
   // ============================================================
   const getAvatarColor = (name = "") => {
-  const colors = [
-    "bg-red-500",
-    "bg-orange-500",
-    "bg-yellow-500",
-    "bg-green-500",
-    "bg-teal-500",
-    "bg-blue-500",
-    "bg-indigo-500",
-    "bg-purple-500",
-    "bg-pink-500",
-  ];
+    const colors = [
+      "bg-red-500",
+      "bg-orange-500",
+      "bg-yellow-500",
+      "bg-green-500",
+      "bg-teal-500",
+      "bg-blue-500",
+      "bg-indigo-500",
+      "bg-purple-500",
+      "bg-pink-500",
+    ];
 
-  let hash = 0;
+    let hash = 0;
 
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
+    for (let i = 0; i < name.length; i++) {
+      hash = name.charCodeAt(i) + ((hash << 5) - hash);
+    }
 
-  const index = Math.abs(hash % colors.length);
-  return colors[index];
-};
+    const index = Math.abs(hash % colors.length);
+    return colors[index];
+  };
 
 
   const getInitials = (name = "") =>
@@ -94,15 +94,19 @@ const [hoverFolderId, setHoverFolderId] = useState(null);
         title="View shared members"
       >
         <div className="flex -space-x-2">
-          {members.slice(0, 3).map((member, idx) => (
-            <div
-              key={idx}
-              className={`w-7 h-7 rounded-full ${getAvatarColor(member.name)} text-white text-xs font-bold flex items-center justify-center ring-2 ring-white`}
-              title={member.name}
-            >
-              {getInitials(member.name)}
-            </div>
-          ))}
+          {members.slice(0, 3).map((member, idx) => {
+            // ✅ use first_name + last_name from backend
+            const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "U";
+            return (
+              <div
+                key={idx}
+                className={`w-7 h-7 rounded-full ${getAvatarColor(fullName)} text-white text-xs font-bold flex items-center justify-center ring-2 ring-white`}
+                title={fullName}
+              >
+                {getInitials(fullName)}
+              </div>
+            );
+          })}
           {members.length > 3 && (
             <div className="w-7 h-7 rounded-full bg-gray-400 text-white text-xs font-bold flex items-center justify-center ring-2 ring-white">
               +{members.length - 3}
@@ -150,8 +154,8 @@ const [hoverFolderId, setHoverFolderId] = useState(null);
           created_time: "",
         }));
         setSharedFolders(mapped);
-         // ✅ ADD THIS LINE — fetch members for shared folders too
-      mapped.forEach(f => fetchFolderMembers(f.folder_id));
+        // ✅ ADD THIS LINE — fetch members for shared folders too
+        mapped.forEach(f => fetchFolderMembers(f.folder_id));
       }
     } catch (error) {
       console.warn("Could not load shared folders:", error.message);
@@ -165,6 +169,13 @@ const [hoverFolderId, setHoverFolderId] = useState(null);
     setCurrentFolderId(folderId);
     setLoadingFiles(true);
     try {
+      // Find folder permission from allRootFolders or folderFiles
+      const parentFolder = [...items, ...sharedFolders].find(
+        f => f.folder_id === folderId
+      );
+      const folderPermission = parentFolder?.permission ?? "edit";
+      const folderIsOwned = parentFolder?.isOwner !== false;
+
       const [foldersRes, folderFilesRes] = await Promise.all([
         DataService.get(`folder/list/${currentUserId}`),
         DataService.get(`file/folder/${folderId}`),
@@ -189,25 +200,33 @@ const [hoverFolderId, setHoverFolderId] = useState(null);
             createdAt: f.created_date,
           }));
         contents = [...contents, ...subFolders];
-        // ✅ fetch members for sub-folders inside open folder
         subFolders.forEach(f => fetchFolderMembers(f.folder_id));
       }
 
       if (folderFilesRes.data.success) {
-        const files = folderFilesRes.data.files.map(f => ({
-          id: `file_${f.file_id}`,
-          file_id: f.file_id,
-          name: f.name,
-          type: "file",
-          mimeType: getFileMimeType(f.name),
-          folder_id: folderId,
-          starred: false,
-          permission: f.uploader_id === parseInt(currentUserId) ? "edit" : "view",
-          isOwner: f.uploader_id === parseInt(currentUserId),
-          shared: false,
-          createdAt: f.created_date,
-        }));
-        contents = [...contents, ...files];
+        const mappedFiles = folderFilesRes.data.files.map(f => {
+          const isFileOwner = f.uploader_id === parseInt(currentUserId);
+          const permission = isFileOwner
+            ? "edit"
+            : folderIsOwned
+              ? "edit"
+              : folderPermission;   // ← inherits "view" or "edit" from shared folder
+
+          return {
+            id: `file_${f.file_id}`,
+            file_id: f.file_id,
+            name: f.name,
+            type: "file",
+            mimeType: getFileMimeType(f.name),
+            folder_id: folderId,
+            starred: false,
+            permission,
+            isOwner: isFileOwner,
+            shared: false,
+            createdAt: f.created_date,
+          };
+        });
+        contents = [...contents, ...mappedFiles];
       }
 
       setFolderFiles(contents);
@@ -263,34 +282,54 @@ const [hoverFolderId, setHoverFolderId] = useState(null);
     setActiveMenu(null);
   };
 
- const handleDownload = async (folder) => {
-  try {
-    // ✅ Use backend ZIP endpoint
-    const response = await DataService.get(`folder/download/${folder.folder_id}`, {
-      responseType: "blob",
-    });
-    const url = window.URL.createObjectURL(new Blob([response.data]));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${folder.name}.zip`;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    document.body.removeChild(a);
-  } catch { alert("Download failed"); }
-  setActiveMenu(null);
-};
-
-  const handleDelete = async (folder) => {
-    if (!window.confirm(`Delete "${folder.name}"?`)) return;
+  const handleDownload = async (folder) => {
     try {
-      const response = await DataService.delete(`folder/delete/${folder.folder_id}`);
-      if (response.data.success) {
-        setItems(prev => prev.filter(f => f.folder_id !== folder.folder_id));
-        setFolderFiles(prev => prev.filter(f => f.folder_id !== folder.folder_id));
-      }
-    } catch { alert("Delete failed"); }
+      // ✅ Use backend ZIP endpoint
+      const response = await DataService.get(`folder/download/${folder.folder_id}`, {
+        responseType: "blob",
+      });
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${folder.name}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch { alert("Download failed"); }
     setActiveMenu(null);
+  };
+
+  const handleDelete = async (file) => {
+    if (!window.confirm(`Delete "${file.name}"?`)) return;
+
+    try {
+      setLoading(true);
+      let response;
+
+      if (file.type === "folder") {
+        response = await DataService.delete(`folder/delete/${file.folder_id}`);
+
+        // response = await DataService.delete(
+        //   `folder/delete/${file.folder_id}/${currentUserId}`
+        // );
+      } else {
+        response = await DataService.delete(
+          `files/delete/${file.file_id}/${currentUserId}`
+        );
+      }
+
+      if (response.data.success) {
+        setFiles((prev) => prev.filter((f) => f.id !== file.id));
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Failed to delete from server");
+    } finally {
+      setLoading(false);
+    }
+
+    setActiveMenu({ id: null, section: null });
   };
 
   const handleRename = async (folder) => {
@@ -306,7 +345,7 @@ const [hoverFolderId, setHoverFolderId] = useState(null);
     } catch { alert("Rename failed"); }
     setActiveMenu(null);
   };
-
+  const fileUploadingRef = useRef(false);
   const handleFileUpload = async (e) => {
     const selectedFiles = Array.from(e.target.files);
     for (const file of selectedFiles) {
@@ -358,62 +397,61 @@ const [hoverFolderId, setHoverFolderId] = useState(null);
   ];
 
   // ================= DRAG & DROP HELPERS =================
-const handleGlobalDragOver = (e) => {
-  e.preventDefault();
-  setDragActive(true);
-};
+  const handleGlobalDragOver = (e) => {
+    e.preventDefault();
+    setDragActive(true);
+  };
 
-const handleGlobalDragLeave = (e) => {
-  e.preventDefault();
-  setDragActive(false);
-};
+  const handleGlobalDragLeave = (e) => {
+    e.preventDefault();
+    setDragActive(false);
+  };
 
-const uploadToSpecificFolder = async (files, targetFolderId) => {
-  for (const file of files) {
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("uploader_id", currentUserId);
-      formData.append("folder_id", targetFolderId);
+  const uploadToSpecificFolder = async (files, targetFolderId) => {
+    for (const file of files) {
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("uploader_id", currentUserId);
+        formData.append("folder_id", targetFolderId);
 
-      await DataService.post("file/upload", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-    } catch {
-      alert(`Failed to upload ${file.name}`);
+        await DataService.post("file/upload", formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+      } catch {
+        alert(`Failed to upload ${file.name}`);
+      }
     }
-  }
 
-  // refresh view if we are inside that folder
-  if (currentFolderId === targetFolderId) {
-    await openFolder(targetFolderId);
-  } else {
-    await fetchUserFolders();
-  }
-};
+    // refresh view if we are inside that folder
+    if (currentFolderId === targetFolderId) {
+      await openFolder(targetFolderId);
+    } else {
+      await fetchUserFolders();
+    }
+  };
 
-const handleDropOnFolder = async (e, folderId) => {
-  e.preventDefault();
-  e.stopPropagation();
-  setDragActive(false);
-  setHoverFolderId(null);
+  const handleDropOnFolder = async (e, folderId) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    setHoverFolderId(null);
 
-  const files = Array.from(e.dataTransfer.files);
-  if (files.length === 0) return;
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length === 0) return;
 
-  await uploadToSpecificFolder(files, folderId);
-};
+    await uploadToSpecificFolder(files, folderId);
+  };
   // ============================================================
   // Render
   // ============================================================
   return (
     <div
-  className={`p-6 min-h-screen relative transition ${
-    dragActive ? "bg-green-100" : "bg-green-50"
-  }`}
-  onDragOver={handleGlobalDragOver}
-  onDragLeave={handleGlobalDragLeave}
->
+      className={`p-6 min-h-screen relative transition ${dragActive ? "bg-green-100" : "bg-green-50"
+        }`}
+      onDragOver={handleGlobalDragOver}
+      onDragLeave={handleGlobalDragLeave}
+    >
 
       {/* Header */}
       <div className="flex justify-between items-center mb-4">
@@ -440,7 +478,7 @@ const handleDropOnFolder = async (e, folderId) => {
               className="bg-green-800 hover:bg-green-700 text-white px-4 py-2 rounded-lg">
               Upload File
             </button>
-            <button
+            {/* <button
               onClick={() => {
                 const currentFolder = allRootFolders.find(f => f.folder_id === currentFolderId);
                 if (currentFolder) {
@@ -453,7 +491,7 @@ const handleDropOnFolder = async (e, folderId) => {
               className="flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg"
             >
               <Share2 size={18} /> Share Folder
-            </button>
+            </button> */}
           </div>
 
           <div className="bg-white rounded-xl shadow">
@@ -469,27 +507,26 @@ const handleDropOnFolder = async (e, folderId) => {
 
                 return (
                   <div
-  key={file.id}
-  onDragOver={(e) => {
-    if (file.type === "folder") {
-      e.preventDefault();
-      setHoverFolderId(file.folder_id);
-    }
-  }}
-  onDragLeave={() => setHoverFolderId(null)}
-  onDrop={(e) => {
-    if (file.type === "folder") {
-      handleDropOnFolder(e, file.folder_id);
-    }
-  }}
-  className={`flex items-center justify-between px-6 py-4 border-b relative transition
-    ${
-      hoverFolderId === file.folder_id
-        ? "bg-green-200 ring-2 ring-green-500"
-        : "hover:bg-green-50"
-    }
+                    key={file.id}
+                    onDragOver={(e) => {
+                      if (file.type === "folder") {
+                        e.preventDefault();
+                        setHoverFolderId(file.folder_id);
+                      }
+                    }}
+                    onDragLeave={() => setHoverFolderId(null)}
+                    onDrop={(e) => {
+                      if (file.type === "folder") {
+                        handleDropOnFolder(e, file.folder_id);
+                      }
+                    }}
+                    className={`flex items-center justify-between px-6 py-4 border-b relative transition
+    ${hoverFolderId === file.folder_id
+                        ? "bg-green-200 ring-2 ring-green-500"
+                        : "hover:bg-green-50"
+                      }
   `}
->
+                  >
                     <div className="flex items-center gap-3 flex-1 cursor-pointer"
                       onClick={() => file.type === "folder" ? openFolder(file.folder_id) : null}>
                       {getFileIcon(file)}
@@ -560,17 +597,17 @@ const handleDropOnFolder = async (e, folderId) => {
 
               return (
                 <div
-  key={item.folder_id}
-  onDragOver={(e) => {
-    e.preventDefault();
-    setHoverFolderId(item.folder_id);
-  }}
-  onDragLeave={() => setHoverFolderId(null)}
-  onDrop={(e) => handleDropOnFolder(e, item.folder_id)}
-  className={`flex items-center justify-between px-6 py-4 border-b relative transition
+                  key={item.folder_id}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setHoverFolderId(item.folder_id);
+                  }}
+                  onDragLeave={() => setHoverFolderId(null)}
+                  onDrop={(e) => handleDropOnFolder(e, item.folder_id)}
+                  className={`flex items-center justify-between px-6 py-4 border-b relative transition
     ${hoverFolderId === item.folder_id ? "bg-green-200 ring-2 ring-green-500" : "hover:bg-green-50"}
   `}
->
+                >
 
                   {/* Name + Icon */}
                   <div className="flex items-center gap-3 flex-1 cursor-pointer" onClick={() => openFolder(item.folder_id)}>

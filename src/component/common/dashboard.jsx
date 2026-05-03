@@ -3,7 +3,8 @@ import { FaHome, FaFolder, FaBell, FaUser, FaSignOutAlt, FaBars } from "react-ic
 import { useState ,useEffect} from "react";
 
 export default function DashboardLayout() {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+const [isMobile, setIsMobile] = useState(window.innerWidth < 768);  
     const [user, setUser] = useState({ first_name: "", last_name: "", email: "" });
   const location = useLocation();
   const navigate = useNavigate();
@@ -35,11 +36,11 @@ export default function DashboardLayout() {
       <aside
         className={`${
           sidebarOpen ? "w-64" : "w-20"
-        } bg-green-900 transition-all duration-300 flex flex-col shadow-2xl z-20`}
+        } bg-green-900 transition-all duration-300 flex flex-col shadow-2xl z-20 `}
       >
         <div className="p-6 flex items-center gap-3 border-b border-green-800/50">
           <div className="bg-white p-2 rounded-lg text-green-900 shadow-sm">
-            <FaFolder size={20} />
+            <FaFolder size={20}  />
           </div>
           {sidebarOpen && <span className="font-bold text-xl text-white tracking-tight">DropBox</span>}
         </div>
@@ -73,7 +74,7 @@ export default function DashboardLayout() {
             onClick={() => setSidebarOpen(!sidebarOpen)}
             className="text-green-100 hover:text-white p-2 rounded-full hover:bg-green-800 transition-colors"
           >
-            <FaBars size={18} />
+            <FaBars size={18}  />
           </button>
 
           <div className="flex items-center gap-6">

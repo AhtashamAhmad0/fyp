@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { X, Shield, Eye, Users } from "lucide-react";
+import { X, Shield, Eye, Users, Crown } from "lucide-react";
 import DataService from "../../service/axios";
 
 export default function FolderMembersModal({ isOpen, onClose, folder }) {
@@ -15,32 +15,9 @@ export default function FolderMembersModal({ isOpen, onClose, folder }) {
   const fetchMembers = async () => {
     try {
       setLoading(true);
-
-      const res = await DataService.get(
-        `share-folder/members/${folder.folder_id}`
-      );
-
+      const res = await DataService.get(`share-folder/members/${folder.folder_id}`);
       if (res.data.success) {
-        const apiMembers = res.data.members || [];
-
-        // ✅ Create owner object from folder data
-        const ownerMember = {
-          name: folder.owner_name || folder.shared_by || "Owner",
-          email: folder.owner_email || "owner@email.com",
-          can_edit: true,
-          isOwner: true,
-        };
-
-        // ✅ Check if owner already exists in API response
-        const ownerExists = apiMembers.some(
-          (m) => m.email === ownerMember.email
-        );
-
-        const finalMembers = ownerExists
-          ? apiMembers
-          : [ownerMember, ...apiMembers];
-
-        setMembers(finalMembers);
+        setMembers(res.data.members || []);
       }
     } catch (err) {
       console.error("Error fetching members:", err);
@@ -51,35 +28,38 @@ export default function FolderMembersModal({ isOpen, onClose, folder }) {
 
   if (!isOpen) return null;
 
-  // Generate consistent color from name
- const getAvatarColor = (name = "U") => {
-  const colors = [
-    "bg-red-500", "bg-orange-500", "bg-amber-500",
-    "bg-green-500", "bg-teal-500", "bg-blue-500",
-    "bg-indigo-500", "bg-purple-500", "bg-pink-500",
-  ];
+  // ✅ Full name from backend fields
+  const getFullName = (member) =>
+    `${member.first_name || ""} ${member.last_name || ""}`.trim() || "Unknown";
 
-  // fallback if name missing
-  const safe = name && name.length ? name : "User";
-
-  // hash full string, not only first char
-  let hash = 0;
-  for (let i = 0; i < safe.length; i++) {
-    hash += safe.charCodeAt(i);
-  }
-
-  return colors[hash % colors.length];
-};
+  // ✅ Unique color per person using djb2 hash on full name
+  const getAvatarColor = (name = "") => {
+    const colors = [
+      "bg-red-500", "bg-orange-500", "bg-amber-500",
+      "bg-lime-500", "bg-green-500", "bg-teal-500",
+      "bg-cyan-500", "bg-blue-500", "bg-indigo-500",
+      "bg-violet-500", "bg-purple-500", "bg-pink-500",
+      "bg-rose-500", "bg-emerald-500", "bg-sky-500",
+    ];
+    const safe = name?.trim() || "User";
+    let hash = 5381;
+    for (let i = 0; i < safe.length; i++) {
+      hash = (hash * 33) ^ safe.charCodeAt(i);
+    }
+    return colors[Math.abs(hash) % colors.length];
+  };
 
   const getInitials = (name = "") => {
-  if (!name) return "U";
-  return name
-    .split(" ")
-    .map((n) => n[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
-};
+    const safe = name?.trim();
+    if (!safe) return "U";
+    return safe
+      .split(" ")
+      .filter(Boolean)
+      .map(n => n[0])
+      .join("")
+      .toUpperCase()
+      .slice(0, 2);
+  };
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
@@ -119,36 +99,51 @@ export default function FolderMembersModal({ isOpen, onClose, folder }) {
             </p>
           ) : (
             <div className="space-y-3">
-              {members.map((member, i) => (
-                <div key={i} className="flex items-center gap-3 p-3 rounded-xl bg-gray-50 border border-gray-100">
-                  {/* Avatar */}
-                  <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0 ${getAvatarColor(member.name)}`}>
-                    {getInitials(member.name)}
-                  </div>
+              {members.map((member, i) => {
+                const fullName = getFullName(member);
+                const isOwner = member.role === "Owner";
 
-                  {/* Info */}
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold text-gray-800 truncate">{member.name}</p>
-                    <p className="text-xs text-gray-500 truncate">{member.email}</p>
-                  </div>
+                return (
+                  <div
+                    key={i}
+                    className={`flex items-center gap-3 p-3 rounded-xl border ${
+                      isOwner
+                        ? "bg-yellow-50 border-yellow-200"
+                        : "bg-gray-50 border-gray-100"
+                    }`}
+                  >
+                    {/* Avatar */}
+                    <div
+                      className={`w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold shrink-0 ${getAvatarColor(fullName)}`}
+                    >
+                      {getInitials(fullName)}
+                    </div>
 
-                  {/* Permission Badge */}
-                  <div className={`flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${member.isOwner
-                      ? "bg-yellow-100 text-yellow-700"
-                      : member.can_edit
-                        ? "bg-green-100 text-green-700"
-                        : "bg-blue-100 text-blue-700"
-                    }`}>
-                    {member.isOwner ? (
-                      <>👑 Owner</>
+                    {/* Info */}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-gray-800 truncate">
+                        {fullName}
+                      </p>
+                      <p className="text-xs text-gray-500 truncate">{member.email}</p>
+                    </div>
+
+                    {/* Permission Badge */}
+                    {isOwner ? (
+                      <div className="flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold shrink-0 bg-yellow-100 text-yellow-700">
+                        <Crown size={11} /> Owner
+                      </div>
                     ) : member.can_edit ? (
-                      <><Shield size={11} /> Can Edit</>
+                      <div className="flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold shrink-0 bg-green-100 text-green-700">
+                        <Shield size={11} /> Can Edit
+                      </div>
                     ) : (
-                      <><Eye size={11} /> Can View</>
+                      <div className="flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold shrink-0 bg-blue-100 text-blue-700">
+                        <Eye size={11} /> Can View
+                      </div>
                     )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

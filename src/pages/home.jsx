@@ -25,7 +25,8 @@ function Home() {
   const [selectedMembersFolder, setSelectedMembersFolder] = useState(null);
   const [dragActive, setDragActive] = useState(false);
   const [viewMode, setViewMode] = useState("list"); // or "grid"
-
+  //delete selected
+  const [selectedIds, setSelectedIds] = useState(new Set());
   const user = JSON.parse(localStorage.getItem("user"));
   const currentUserId = user?.user_id;
 
@@ -177,10 +178,12 @@ function Home() {
         }));
         // avoid duplicates — recent folder may already be in allItems from folder/list
         // update existing entry's parentId to null so it shows in Recent
+        // ✅ Recent FOLDERS — already correct logic, but make the dedup robust
         recentFolders.forEach(rf => {
-          const existingIndex = allItems.findIndex(a => a.folder_id === rf.folder_id);
+          const existingIndex = allItems.findIndex(
+            a => a.type === "folder" && a.folder_id === rf.folder_id
+          );
           if (existingIndex !== -1) {
-            // update parentId to null so it appears in Recent section
             allItems[existingIndex] = { ...allItems[existingIndex], parentId: null };
           } else {
             allItems.push(rf);
@@ -316,8 +319,12 @@ function Home() {
   const handleFolderUploadClick = () => folderInputRef.current.click();
   const handleFolderFileUploadClick = () => folderFileInputRef.current.click();
 
+  const fileUploadingRef = useRef(false);
   const handleFileUpload = async (e) => {
     const selectedFiles = Array.from(e.target.files);
+    if (selectedFiles.length === 0) return;
+    if (fileUploadingRef.current) return;
+    fileUploadingRef.current = true;
     setLoading(true);
     for (const file of selectedFiles) {
       try {
@@ -342,12 +349,14 @@ function Home() {
     }
     setLoading(false);
     e.target.value = "";
+    fileUploadingRef.current = false;
   };
-
+  const uploadingRef = useRef(false);
   const handleFolderUpload = async (e) => {
     const files = Array.from(e.target.files);
     if (files.length === 0) return;
-
+    if (uploadingRef.current) return;   // ← guard against double-fire
+    uploadingRef.current = true;
     try {
       setLoading(true);
 
@@ -390,6 +399,7 @@ function Home() {
     } finally {
       setLoading(false);
       e.target.value = "";
+      uploadingRef.current = false;   // ← release guard
     }
   };
 
@@ -399,6 +409,13 @@ function Home() {
   const openFolder = async (id) => {
     setCurrentFolderId(id);
     try {
+      // Find the folder in state to check its permission
+      const parentFolder = files.find(
+        (f) => f.folder_id === id || f.folder_id === id
+      );
+      const folderPermission = parentFolder?.permission ?? "edit";
+      const folderIsOwned = parentFolder?.isOwner !== false;
+
       const [foldersRes, folderFilesRes] = await Promise.all([
         DataService.get(`folder/list/${currentUserId}`),
         DataService.get(`file/folder/${id}`),
@@ -422,31 +439,48 @@ function Home() {
             permission: "edit",
           }));
         allItems = [...allItems, ...subFolders];
-        // ✅ fetch members for sub-folders inside open folder
         subFolders.forEach(f => fetchFolderMembers(f.folder_id));
       }
 
       if (folderFilesRes.data.success) {
-        const folderFiles = folderFilesRes.data.files.map(apiFile => ({
-          id: `file_${apiFile.file_id}`,
-          file_id: apiFile.file_id,
-          name: apiFile.name,
-          type: "file",
-          mimeType: getFileMimeType(apiFile.name),
-          parentId: id,
-          starred: false,
-          shared: false,
-          createdAt: apiFile.created_date,
-          apiPath: apiFile.path,
-          permission: apiFile.uploader_id === parseInt(currentUserId) ? "edit" : "view",
-          isOwner: apiFile.uploader_id === parseInt(currentUserId),
-        }));
+        const folderFiles = folderFilesRes.data.files.map(apiFile => {
+          const isFileOwner = apiFile.uploader_id === parseInt(currentUserId);
+          // If the user owns the file → always edit
+          // Else if they own the folder → edit
+          // Else inherit the folder's shared permission
+          const permission = isFileOwner
+            ? "edit"
+            : folderIsOwned
+              ? "edit"
+              : folderPermission;
+
+          return {
+            id: `file_${apiFile.file_id}`,
+            file_id: apiFile.file_id,
+            name: apiFile.name,
+            type: "file",
+            mimeType: getFileMimeType(apiFile.name),
+            parentId: id,
+            starred: false,
+            shared: false,
+            createdAt: apiFile.created_date,
+            apiPath: apiFile.path,
+            permission,
+            isOwner: isFileOwner,
+          };
+        });
         allItems = [...allItems, ...folderFiles];
       }
 
       setFiles(prev => {
-        const rootItems = prev.filter(f => f.parentId !== id && f.parentId !== `folder_${id}`);
-        return [...rootItems, ...allItems];
+        // Remove any existing items that belong to this folder (old stale data)
+        const rootItems = prev.filter(
+          f => f.parentId !== id && f.parentId !== `folder_${id}`
+        );
+        // Also remove any root-level duplicates of items we're about to add
+        const newIds = new Set(allItems.map(f => f.id));
+        const dedupedRoot = rootItems.filter(f => !newIds.has(f.id));
+        return [...dedupedRoot, ...allItems];
       });
 
     } catch (error) {
@@ -618,6 +652,13 @@ function Home() {
     .filter((f) => f.parentId === currentFolderId)
     .filter((f) => f.name.toLowerCase().includes(searchTerm.toLowerCase()));
 
+  // ✅ All visible files for bulk actions
+  const allFiles = [
+    ...recentFiles,
+    ...starredFiles,
+    ...sharedFiles,
+    ...folderFiles,
+  ];
   // ============================================================
   // Icons
   // ============================================================
@@ -709,18 +750,24 @@ function Home() {
 
   // Reuse your file upload
   const simulateFileUpload = (files) => {
-    const dt = new DataTransfer();
-    files.forEach((f) => dt.items.add(f));
-    fileInputRef.current.files = dt.files;
-    handleFileUpload({ target: { files: dt.files, value: "" } });
+    // const dt = new DataTransfer();
+    // files.forEach((f) => dt.items.add(f));
+    // fileInputRef.current.files = dt.files;
+    // handleFileUpload({ target: { files: dt.files, value: "" } });
+
+    handleFileUpload({ target: { files, value: "" } });
   };
 
   // Reuse your folder upload
   const simulateFolderUpload = (files) => {
-    const dt = new DataTransfer();
-    files.forEach((f) => dt.items.add(f));
-    folderInputRef.current.files = dt.files;
-    handleFolderUpload({ target: { files: dt.files, value: "" } });
+    // const dt = new DataTransfer();
+    // files.forEach((f) => dt.items.add(f));
+    // folderInputRef.current.files = dt.files;
+    // handleFolderUpload({ target: { files: dt.files, value: "" } });
+
+    // Don't set folderInputRef.current.files — that can trigger onChange again
+    // Call the upload handler directly with a synthetic event
+    handleFolderUpload({ target: { files, value: "" } });
   };
   // ============================================================
   // AvatarStack — reusable inside FileRow
@@ -740,16 +787,21 @@ function Home() {
         className="flex items-center hover:opacity-80 transition mr-6"
         title="View shared members"
       >
+
         <div className="flex -space-x-2">
-          {members.slice(0, 3).map((member, idx) => (
-            <div
-              key={idx}
-              className={`w-7 h-7 rounded-full ${getAvatarColor(member.name)} text-white text-xs font-bold flex items-center justify-center ring-2 ring-white`}
-              title={member.name}
-            >
-              {getInitials(member.name)}
-            </div>
-          ))}
+          {members.slice(0, 3).map((member, idx) => {
+            // ✅ use first_name + last_name from backend
+            const fullName = `${member.first_name || ""} ${member.last_name || ""}`.trim() || "U";
+            return (
+              <div
+                key={idx}
+                className={`w-7 h-7 rounded-full ${getAvatarColor(fullName)} text-white text-xs font-bold flex items-center justify-center ring-2 ring-white`}
+                title={fullName}
+              >
+                {getInitials(fullName)}
+              </div>
+            );
+          })}
           {members.length > 3 && (
             <div className="w-7 h-7 rounded-full bg-gray-400 text-white text-xs font-bold flex items-center justify-center ring-2 ring-white">
               +{members.length - 3}
@@ -759,6 +811,44 @@ function Home() {
       </button>
     );
   };
+  // ============================================================
+  //delete selected
+  const toggleSelect = (id) => {
+    setSelectedIds(prev => {
+      const updated = new Set(prev);
+      if (updated.has(id)) updated.delete(id);
+      else updated.add(id);
+      return updated;
+    });
+  };
+  const clearSelection = () => {
+    setSelectedIds(new Set());
+  };
+
+  const deleteSelected = async () => {
+    for (let id of selectedIds) {
+      const file = allFiles.find(f => f.id === id);
+      await handleDelete(file);
+    }
+    clearSelection();
+  };
+
+  const downloadSelected = async () => {
+    for (let id of selectedIds) {
+      const file = allFiles.find(f => f.id === id);
+      await handleDownload(file);
+    }
+    clearSelection();
+  };
+
+  const starSelected = async () => {
+    for (let id of selectedIds) {
+      const file = allFiles.find(f => f.id === id);
+      await toggleStar(file);
+    }
+    clearSelection();
+  };
+  //..................................................................
 
   // ============================================================
   // FileRow
@@ -771,6 +861,14 @@ function Home() {
     return (
       <div className="flex items-center justify-between px-6 py-4 border-b hover:bg-green-50 relative">
 
+        {/* ✅ Checkbox */}
+        <input
+          type="checkbox"
+          checked={selectedIds.has(file.id)}
+          onChange={() => toggleSelect(file.id)}
+          onClick={(e) => e.stopPropagation()}
+          className="mr-4 w-4 h-4"
+        />
         {/* Name + Icon */}
         <div
           className="flex items-center gap-3 cursor-pointer flex-1"
@@ -839,6 +937,45 @@ function Home() {
       onDrop={handleDrop}
     >
       <header className="bg-white border-b px-6 py-4 flex justify-between items-center">
+        {selectedIds.size > 0 && (
+          <div className="max-w-6xl mx-auto mt-6">
+            <div className="bg-white border rounded-xl p-4 shadow flex items-center justify-between">
+              <p className="font-semibold text-sm">
+                {selectedIds.size} item(s) selected
+              </p>
+
+              <div className="flex gap-3">
+                <button
+                  onClick={starSelected}
+                  className="px-4 py-2 bg-yellow-100 text-yellow-700 rounded-lg text-sm font-semibold"
+                >
+                  ⭐ Star
+                </button>
+
+                <button
+                  onClick={downloadSelected}
+                  className="px-4 py-2 bg-blue-100 text-blue-700 rounded-lg text-sm font-semibold"
+                >
+                  ⬇ Download
+                </button>
+
+                <button
+                  onClick={deleteSelected}
+                  className="px-4 py-2 bg-red-100 text-red-700 rounded-lg text-sm font-semibold"
+                >
+                  🗑 Delete
+                </button>
+
+                <button
+                  onClick={clearSelection}
+                  className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg text-sm font-semibold"
+                >
+                  ❌ Clear
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {dragActive && (
           <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50 pointer-events-none">
 
@@ -902,7 +1039,7 @@ function Home() {
               className="bg-green-800 hover:bg-green-700 text-white px-4 py-2 rounded-lg disabled:opacity-50">
               {loading ? "Uploading..." : "Upload File"}
             </button>
-            <button
+            {/* <button
               onClick={() => {
                 const currentFolder = files.find((f) => f.folder_id === currentFolderId);
                 if (currentFolder && (currentFolder.isOwner || currentFolder.permission === "edit")) {
@@ -915,7 +1052,7 @@ function Home() {
               className="flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg"
             >
               <Share2 size={18} /> Share Folder
-            </button>
+            </button> */}
           </div>
           <section className="bg-white rounded-xl shadow">
             {folderFiles.length > 0 ? (
@@ -948,6 +1085,8 @@ function Home() {
                   onShare={toggleShare}
                   onRename={handleRename}
                   onDelete={handleDelete}
+                  selectedIds={selectedIds}
+                  toggleSelect={toggleSelect}
                 />
               )
             ) : (
