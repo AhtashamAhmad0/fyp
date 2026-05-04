@@ -1,9 +1,9 @@
-import { Star, Download, Share2, Edit3, Trash2 } from "lucide-react";
+import { Star, Download, Share2, Edit3, Trash2, FolderInput } from "lucide-react";
 
-export default function FileActionMenu({ file, onStar, onDownload, onShare, onRename, onDelete, hasEditPermission, hasViewPermission }) {
+export default function FileActionMenu({ file, onStar, onDownload, onShare, onRename, onDelete, onMove, hasEditPermission, hasViewPermission }) {
   return (
     <div className="absolute right-0 mt-2 w-44 bg-white border rounded-lg shadow-lg z-50">
-      
+
       {/* Star - Always visible */}
       <button
         onClick={() => onStar(file)}
@@ -42,7 +42,13 @@ export default function FileActionMenu({ file, onStar, onDownload, onShare, onRe
             <Edit3 size={16} />
             Rename
           </button>
-
+          <button
+            onClick={() => onMove(file)}
+            className="flex items-center gap-2 px-4 py-2 hover:bg-green-50 w-full text-sm"
+          >
+            <FolderInput size={16} className="text-blue-600" />
+            Move to
+          </button>
           <button
             onClick={() => onDelete(file)}
             className="flex items-center gap-2 px-4 py-2 hover:bg-red-50 text-red-600 w-full text-sm"

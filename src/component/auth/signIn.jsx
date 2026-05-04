@@ -23,6 +23,7 @@ export default function SignIn() {
 
       const userData = response.data;
       // After successful login, register the device
+      
 try {
     await DataService.post("/devices/register", {
         UserId: userData.user_id,

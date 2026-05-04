@@ -11,6 +11,7 @@ export default function GridView({
   onShare,
   onRename,
   onDelete,
+   onMove, 
   selectedIds,
   toggleSelect,
 }) {
@@ -60,6 +61,7 @@ export default function GridView({
             onDownload={onDownload}
             onShare={onShare}
             onRename={onRename}
+            onMove={onMove} 
             onDelete={onDelete}
           />
         </div>
