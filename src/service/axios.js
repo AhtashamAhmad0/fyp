@@ -2,7 +2,7 @@ import axios from 'axios';
 
 const DataService = axios.create({
   baseURL: `${import.meta.env.VITE_API_URL}/api/`,
-  timeout: 10000,
+  timeout: 0,
   headers: {
     Accept: 'application/json',
     'ngrok-skip-browser-warning': 'true',

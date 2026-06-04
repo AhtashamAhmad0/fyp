@@ -10,6 +10,7 @@ import Notifications from "./pages/notifications";
 import Account from "./pages/account";
 import Files from "./pages/files";
 import Devices from "./component/modal/devices";
+import RecoveryPage from "./pages/recoverypage";
 export default function App() {
   return (
     <Router>
@@ -26,6 +27,8 @@ export default function App() {
           <Route path="account" element={<Account />} />
 
           <Route path="devices" element={<Devices />} />
+        <Route path="recovery" element={<RecoveryPage />} />
+
         </Route>
 
       </Routes>

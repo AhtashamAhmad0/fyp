@@ -39,7 +39,11 @@ export default function Account() {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleteLoading, setDeleteLoading] = useState(false);
-
+  // feedback
+  const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [feedbackLoading, setFeedbackLoading] = useState(false);
+  const [feedbackMessage, setFeedbackMessage] = useState("");
   useEffect(() => {
     const storedUser = JSON.parse(localStorage.getItem("user"));
     if (storedUser?.user_id) {
@@ -110,31 +114,40 @@ export default function Account() {
       setEditError("First name is required.");
       return;
     }
-    setEditLoading(true);
-    setEditError("");
+
     try {
-      const res = await axios.put(`/users/update/${user.id}`, {
+      setEditLoading(true);
+      setEditError("");
+
+      const res = await axios.put(`/auth/update/${user.id}`, {
         first_name: editForm.first_name.trim(),
         last_name: editForm.last_name.trim(),
       });
+
       if (res.data.success) {
-        const updated = {
-          ...JSON.parse(localStorage.getItem("user")),
+        // ✅ Update localStorage user
+        const stored = JSON.parse(localStorage.getItem("user"));
+        const updatedUser = {
+          ...stored,
           first_name: editForm.first_name.trim(),
           last_name: editForm.last_name.trim(),
         };
-        localStorage.setItem("user", JSON.stringify(updated));
+
+        localStorage.setItem("user", JSON.stringify(updatedUser));
+
+        // ✅ Update UI immediately
         setUser((prev) => ({
           ...prev,
-          first_name: editForm.first_name.trim(),
-          last_name: editForm.last_name.trim(),
+          first_name: updatedUser.first_name,
+          last_name: updatedUser.last_name,
         }));
+
         setEditModalOpen(false);
       } else {
         setEditError(res.data.message || "Update failed.");
       }
-    } catch {
-      setEditError("Failed to update profile. Please try again.");
+    } catch (err) {
+      setEditError("Server error. Please try again.");
     } finally {
       setEditLoading(false);
     }
@@ -158,7 +171,7 @@ export default function Account() {
     }
     setPwLoading(true);
     try {
-      const res = await axios.put(`/users/change-password/${user.id}`, {
+      const res = await axios.put(`/auth/change-password/${user.id}`, {
         current_password: pwForm.current_password,
         new_password: pwForm.new_password,
       });
@@ -173,6 +186,37 @@ export default function Account() {
       setPwError("Failed to change password. Please try again.");
     } finally {
       setPwLoading(false);
+    }
+  };
+  const handleSubmitFeedback = async () => {
+    if (!feedbackText.trim()) {
+      setFeedbackMessage("Feedback cannot be empty.");
+      return;
+    }
+
+    setFeedbackLoading(true);
+    setFeedbackMessage("");
+
+    try {
+      const res = await axios.post(`auth/feedback/create`, {
+        user_id: user.id,
+        message: feedbackText.trim(),
+      });
+
+      if (res.data.success) {
+        setFeedbackText("");
+        setFeedbackMessage("Thanks for your feedback!");
+        setTimeout(() => {
+          setFeedbackModalOpen(false);
+          setFeedbackMessage("");
+        }, 1200);
+      } else {
+        setFeedbackMessage(res.data.message || "Failed to send feedback.");
+      }
+    } catch {
+      setFeedbackMessage("Server error. Try again.");
+    } finally {
+      setFeedbackLoading(false);
     }
   };
 
@@ -206,7 +250,7 @@ export default function Account() {
     }
   };
 
-  const strokeDashoffset = 440 - (440 * storage.percentage) / 100;
+  const strokeDashoffset = 440 - (440 * parseFloat(storage.percentage)) / 100;
 
   return (
     <div className="min-h-screen bg-[#f9fafb] font-sans text-gray-900">
@@ -223,24 +267,24 @@ export default function Account() {
                   <User size={70} className="text-[#064016] translate-y-2" />
                 </div>
                 {/* ✅ FIX: Edit button now opens modal */}
-                <button
+                {/* <button
                   onClick={() => { setEditModalOpen(true); setEditError(""); }}
                   className="absolute bottom-1 right-1 bg-white p-2 rounded-full shadow-md border border-gray-200 text-gray-600 hover:text-[#064016] transition-colors"
                   title="Edit profile"
                 >
                   <Edit3 size={16} />
-                </button>
+                </button> */}
               </div>
               <h2 className="text-2xl font-bold">{user.first_name} {user.last_name}</h2>
               <p className="text-gray-500 mb-4">{user.email}</p>
 
               {/* ✅ NEW: Change password button */}
-              <button
+              {/* <button
                 onClick={() => { setPwModalOpen(true); setPwError(""); setPwSuccess(false); }}
                 className="flex items-center gap-2 text-sm font-semibold text-[#064016] bg-green-50 hover:bg-green-100 px-4 py-2 rounded-full transition-colors"
               >
                 <KeyRound size={15} /> Change Password
-              </button>
+              </button> */}
             </section>
 
             {/* Storage Card */}
@@ -279,7 +323,7 @@ export default function Account() {
                     onClick={handleClearCache}
                     className="mt-4 text-xs font-bold text-[#064016] bg-green-50/50 hover:bg-green-50 px-4 py-2 rounded-full transition-colors"
                   >
-                    Clear Cache
+                    {/* Clear Cache */}
                   </button>
                 </div>
               </div>
@@ -289,7 +333,7 @@ export default function Account() {
           {/* RIGHT CONTENT */}
           <div className="lg:col-span-8 space-y-6">
             {/* Devices Card */}
-            <div className="bg-white p-6 sm:p-8 rounded-3xl shadow-sm border border-gray-100 flex flex-col sm:flex-row justify-between items-center gap-6">
+            {/* <div className="bg-white p-6 sm:p-8 rounded-3xl shadow-sm border border-gray-100 flex flex-col sm:flex-row justify-between items-center gap-6">
               <div className="flex gap-6 items-center">
                 <div className="flex -space-x-4">
                   <div className="bg-gray-50 p-4 rounded-2xl border-4 border-white shadow-sm">
@@ -312,10 +356,44 @@ export default function Account() {
               >
                 Manage
               </button>
-            </div>
+            </div> */}
 
             {/* Account Details */}
             <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
+              {/* <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden mt-6">
+                <div className="p-8 border-b border-gray-50">
+                  <h3 className="text-lg font-bold text-gray-800 tracking-tight">
+                    Feedback
+                  </h3>
+                </div>
+
+                <div className="px-8 pb-8">
+                  <p className="text-sm text-gray-500 mb-4">
+                    Share your thoughts or report a problem.
+                  </p>
+
+                  <textarea
+                    value={feedbackText}
+                    onChange={(e) => setFeedbackText(e.target.value)}
+                    placeholder="Write your feedback..."
+                    className="w-full h-28 p-4 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-green-300"
+                  />
+
+                  {feedbackMessage && (
+                    <p className="text-sm mt-2 text-green-600 font-medium">
+                      {feedbackMessage}
+                    </p>
+                  )}
+
+                  <button
+                    onClick={handleSubmitFeedback}
+                    disabled={feedbackLoading}
+                    className="mt-4 px-6 py-2.5 bg-[#064016] text-white rounded-xl font-bold hover:bg-green-900 disabled:opacity-50"
+                  >
+                    {feedbackLoading ? "Sending..." : "Send Feedback"}
+                  </button>
+                </div>
+              </div> */}
               <div className="p-8 border-b border-gray-50">
                 <h3 className="text-lg font-bold text-gray-800 tracking-tight">Personal Details</h3>
               </div>
@@ -336,14 +414,22 @@ export default function Account() {
             </div>
 
             {/* Actions */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {/* <button
+                onClick={() => navigate("/dashboard/recovery")}
+                className="flex items-center justify-center gap-3 py-4 border-2 border-orange-100 text-orange-600 rounded-2xl font-bold hover:bg-orange-50 transition-all active:scale-[0.98]"
+              >
+                <Trash2 size={20} />
+                Trash
+              </button> */}
+
               <button
                 onClick={handleSignOut}
                 className="flex items-center justify-center gap-3 py-4 border-2 border-red-50 text-red-500 rounded-2xl font-bold hover:bg-red-50 transition-all active:scale-[0.98]"
               >
                 <LogOut size={20} /> Sign out
               </button>
-              {/* ✅ FIX: Delete Account now opens confirmation modal */}
+
               <button
                 onClick={() => { setDeleteModalOpen(true); setDeleteConfirmText(""); }}
                 className="flex items-center justify-center gap-3 py-4 bg-red-50 text-red-600 rounded-2xl font-bold hover:bg-red-100 transition-all active:scale-[0.98]"
